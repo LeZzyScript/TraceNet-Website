@@ -413,6 +413,11 @@ export default function BarangayDashboardPage() {
                               Flagged
                             </span>
                           )}
+                          {(r.riskLevel === "high" || r.isTextOnlyMatch) && r.status !== "Resolved" && (
+                            <span className="ml-1.5 bg-amber-50 text-amber-800 border border-amber-300 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                              ⚠ Verify (No Photo)
+                            </span>
+                          )}
                         </td>
                         <td className="py-3.5 px-5">
                           {r.scoreNum > 0 ? (

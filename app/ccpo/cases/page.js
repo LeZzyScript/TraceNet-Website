@@ -226,6 +226,11 @@ export default function CCPOCasesPage() {
                     <span className={`inline-flex items-center text-[11px] font-bold px-2.5 py-1 rounded-full ${c.statusBadge}`}>
                       {c.status}
                     </span>
+                    {(c.riskLevel === "high" || c.isTextOnlyMatch) && c.category !== "resolved" && (
+                      <span className="ml-1.5 inline-flex items-center bg-amber-50 text-amber-800 border border-amber-300 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                        ⚠ Verify (No Photo)
+                      </span>
+                    )}
                   </td>
                   <td className="py-3.5 px-5">
                     {c.scoreNum > 0 ? (

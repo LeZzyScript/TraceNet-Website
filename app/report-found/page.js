@@ -12,6 +12,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import { submitWebReport } from "@/lib/liveData";
 import { isCloudinaryConfigured, uploadPhoto } from "@/lib/cloudinary";
+import { validateReportEvidence } from "@/lib/aiMatcher";
 
 export default function ReportFoundPage() {
   const router = useRouter();
@@ -47,6 +48,19 @@ export default function ReportFoundPage() {
       return;
     }
 
+    const check = validateReportEvidence({
+      isSighting: true,
+      name: formData.name,
+      location: formData.location,
+      barangay: formData.barangay,
+      photo: photoFile,
+      description: formData.description,
+    });
+    if (!check.valid) {
+      setError(check.errorMessage);
+      return;
+    }
+
     setSubmitting(true);
     try {
       let photoUrl = null;
@@ -75,7 +89,7 @@ export default function ReportFoundPage() {
           barangay: formData.barangay,
           latitude: formData.latitude,
           longitude: formData.longitude,
-          description: fullDesc || "Found person sighting reported via web portal",
+          description: fullDesc,
           photoUrl,
         },
         user

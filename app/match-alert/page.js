@@ -26,7 +26,9 @@ function MatchAlertInner() {
     if (!live || !matches.length) return null;
     const targetMatch = matchIdParam
       ? matches.find((m) => m.id === matchIdParam)
-      : matches.find((m) => m.status === "pending") || matches[0];
+      : matches.find(
+          (m) => m.status === "pending" || m.status === "pending_verification"
+        ) || matches[0];
     if (!targetMatch) return null;
 
     const missing = allReports.find((r) => r.id === targetMatch.missingReportId);
@@ -48,10 +50,18 @@ function MatchAlertInner() {
     [missingReport, sightingReport, liveBundle]
   );
 
-  const facialScore = liveBundle?.match?.facialScore ?? computed.facialScore;
+  const isTextOnly =
+    liveBundle?.match?.matchMode === "text_only_unverified" ||
+    computed.matchMode === "text_only_unverified" ||
+    !missingReport?.photoUrl ||
+    !sightingReport?.photoUrl;
+  const facialScore = isTextOnly
+    ? 0
+    : (liveBundle?.match?.facialScore ?? computed.facialScore);
   const textScore = liveBundle?.match?.textScore ?? computed.textScore;
-  const weightedOverall =
-    Math.round((0.8 * facialScore + 0.2 * textScore) * 10) / 10;
+  const weightedOverall = isTextOnly
+    ? computed.overallConfidence
+    : Math.round((0.8 * facialScore + 0.2 * textScore) * 10) / 10;
   const displayOverall = liveBundle?.match?.confidence
     ? Number(liveBundle.match.confidence).toFixed(1)
     : weightedOverall.toFixed(1);
@@ -195,13 +205,29 @@ function MatchAlertInner() {
         <div className="space-y-5">
           <Card className="p-6">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
-              <div className="inline-flex items-center gap-2 bg-teal-100 text-[#0E8FA3] text-xs font-extrabold px-3.5 py-1.5 rounded-full">
-                ✨ 80/20 Multimodal AI Pipeline Active
+              <div
+                className={`inline-flex items-center gap-2 text-xs font-extrabold px-3.5 py-1.5 rounded-full ${
+                  isTextOnly
+                    ? "bg-amber-100 text-amber-800"
+                    : "bg-teal-100 text-[#0E8FA3]"
+                }`}
+              >
+                {isTextOnly
+                  ? "⚠ Text-Only Preliminary Match — Photo Verification Required"
+                  : "✨ 80/20 Multimodal AI Pipeline Active"}
               </div>
               <span className="text-xs font-mono text-ink-400">
                 Match ID #{liveBundle?.match?.id ? liveBundle.match.id.slice(-4).toUpperCase() : "101"}
               </span>
             </div>
+            {isTextOnly && (
+              <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+                <strong>Worst-Case Safety Triage:</strong> No photo was provided on one or both
+                reports, so facial recognition was <strong>not</strong> run (0% facial score).
+                Verify reporter identity and field details before confirming to prevent fake or
+                malicious alerts.
+              </div>
+            )}
 
             <div className="flex items-center gap-3 sm:gap-4 mb-6">
               <div className="flex-1 text-center p-3.5 rounded-lg bg-paper border border-line">

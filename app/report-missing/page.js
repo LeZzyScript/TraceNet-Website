@@ -14,6 +14,7 @@ import { isFirebaseConfigured } from "@/lib/firebase";
 import { submitWebReport } from "@/lib/liveData";
 import { isCloudinaryConfigured, uploadPhoto } from "@/lib/cloudinary";
 import { submitMissingReport } from "@/lib/db";
+import { validateReportEvidence } from "@/lib/aiMatcher";
 
 const EMPTY_FORM = {
   firstName: "",
@@ -50,6 +51,19 @@ export default function ReportMissingPage() {
     if (isFirebaseConfigured) {
       if (!user) {
         setError("Please sign in to submit a report.");
+        return;
+      }
+      const fullName = `${formData.firstName} ${formData.lastName}`.trim();
+      const check = validateReportEvidence({
+        isSighting: false,
+        name: fullName,
+        location: formData.lastSeenLocation,
+        barangay: formData.barangay,
+        photo: photoFile,
+        description: formData.clothingDescription,
+      });
+      if (!check.valid) {
+        setError(check.errorMessage);
         return;
       }
       setSubmitting(true);
