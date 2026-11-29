@@ -10,8 +10,8 @@ import Button from "@/components/ui/Button";
 
 export default function ForgotPasswordPage() {
   const [step, setStep] = useState("request");
-  const [email, setEmail] = useState("juan@example.com");
-  const [code, setCode] = useState(["4", "8", "2", "9", "1", "6"]);
+  const [email, setEmail] = useState("");
+  const [code, setCode] = useState(["", "", "", "", "", ""]);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -131,7 +131,7 @@ export default function ForgotPasswordPage() {
               <Field label="Registered Email or Phone Number">
                 <Input
                   type="text"
-                  placeholder="juan@example.com or 0917-123-4567"
+                  placeholder="you@example.com or 0917-000-0000"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required

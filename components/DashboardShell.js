@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -15,13 +15,43 @@ const nav = [
   { href: "/profile", label: "Profile", icon: "👤" },
 ];
 
+const PROTECTED_CITIZEN_PATHS = [
+  "/dashboard",
+  "/cases",
+  "/alerts",
+  "/profile",
+  "/report-missing",
+];
+
 export default function DashboardShell({ children }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, profile } = useAuth();
+  const { user, profile, loading: authLoading, configured } = useAuth();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const isSignedIn = Boolean(user && !user.isAnonymous);
+  const isProtectedPath = PROTECTED_CITIZEN_PATHS.includes(pathname);
+
+  useEffect(() => {
+    if (configured && !authLoading && isProtectedPath && !isSignedIn) {
+      router.replace("/sign-in");
+    }
+  }, [configured, authLoading, isProtectedPath, isSignedIn, router]);
+
+  if (configured && isProtectedPath && (authLoading || !isSignedIn)) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-paper px-6">
+        <div className="text-center space-y-2">
+          <div className="text-sm font-semibold text-navy-900">
+            {authLoading ? "Checking your session..." : "Redirecting to sign in..."}
+          </div>
+          <div className="text-xs text-ink-500">
+            Please sign in with your citizen account to access this page.
+          </div>
+        </div>
+      </div>
+    );
+  }
   const displayName = isSignedIn
     ? profile?.name || user?.displayName || user?.email || "Citizen"
     : "Guest";
@@ -63,8 +93,8 @@ export default function DashboardShell({ children }) {
                     : "hover:bg-white/5 text-white/75"
                 }`}
               >
-                <span>{item.icon}</span>
-                {item.label}
+                <span className="w-5 text-center shrink-0 inline-flex items-center justify-center text-base leading-none">{item.icon}</span>
+                <span>{item.label}</span>
               </Link>
             );
           })}
@@ -126,8 +156,8 @@ export default function DashboardShell({ children }) {
                       active ? "bg-brand-600 text-white" : "text-white/75 hover:bg-white/5"
                     }`}
                   >
-                    <span>{item.icon}</span>
-                    {item.label}
+                    <span className="w-5 text-center shrink-0 inline-flex items-center justify-center text-base leading-none">{item.icon}</span>
+                    <span>{item.label}</span>
                   </Link>
                 );
               })}
@@ -191,9 +221,9 @@ export default function DashboardShell({ children }) {
                 </Link>
               )}
               <Link
-                href="/profile"
+                href={isSignedIn ? "/profile" : "/sign-in"}
                 className="w-9 h-9 rounded-full bg-brand-100 text-brand-600 flex items-center justify-center text-sm hover:ring-2 hover:ring-brand-600/30 transition-all"
-                title="My Profile"
+                title={isSignedIn ? "My Profile" : "Sign in"}
               >
                 👤
               </Link>

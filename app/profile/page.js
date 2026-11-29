@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import DashboardShell from "@/components/DashboardShell";
 import { Card, SectionLabel } from "@/components/ui/Card";
 import { Field, Input } from "@/components/ui/Input";
@@ -40,14 +40,10 @@ const SAFETY_TIPS = [
 
 export default function CitizenProfilePage() {
   const { user, profile } = useAuth();
-  const [name, setName] = useState(
-    profile?.name || user?.displayName || ""
-  );
-  const [email, setEmail] = useState(user?.email || "juan@example.com");
-  const [contactNumber, setContactNumber] = useState(
-    profile?.contactNumber || "0917-123-4567"
-  );
-  const [barangay, setBarangay] = useState(profile?.barangay || "Labangon");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [contactNumber, setContactNumber] = useState("");
+  const [barangay, setBarangay] = useState("");
   const [prefs, setPrefs] = useState({
     aiMatchAlerts: true,
     barangayUpdates: true,
@@ -55,6 +51,22 @@ export default function CitizenProfilePage() {
     smsFallback: false,
   });
   const [savedToast, setSavedToast] = useState(false);
+
+  useEffect(() => {
+    setName(profile?.name || user?.displayName || "");
+    setEmail(user?.email || profile?.email || "");
+    setContactNumber(profile?.contactNumber || "");
+    setBarangay(profile?.barangay || "");
+  }, [user, profile]);
+
+  const initials = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((p) => p[0])
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
 
   function handleSave(e) {
     e.preventDefault();
@@ -83,27 +95,26 @@ export default function CitizenProfilePage() {
         <Card className="p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
             <div className="w-16 h-16 rounded-full bg-brand-600 text-white font-head font-extrabold text-xl flex items-center justify-center shadow-sm">
-              {name
-                .split(" ")
-                .map((p) => p[0])
-                .slice(0, 2)
-                .join("")
-                .toUpperCase()}
+              {initials || "👤"}
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="font-head font-extrabold text-lg text-navy-900">
-                  {name}
+                  {name || "Citizen Account"}
                 </h2>
                 <span className="text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-brand-100 text-brand-600">
                   Verified Citizen
                 </span>
               </div>
               <div className="text-xs text-ink-500 mt-0.5">
-                {email} · {contactNumber}
+                {email || "No email on file"}
+                {contactNumber ? ` · ${contactNumber}` : ""}
               </div>
               <div className="text-xs text-ink-400 mt-0.5">
-                Home Jurisdiction: <strong>Brgy. {barangay}, Cebu City</strong>
+                Home Jurisdiction:{" "}
+                <strong>
+                  {barangay ? `Brgy. ${barangay}, Cebu City` : "Not set"}
+                </strong>
               </div>
             </div>
           </div>
@@ -114,23 +125,30 @@ export default function CitizenProfilePage() {
             <SectionLabel>Personal &amp; Contact Details</SectionLabel>
             <form onSubmit={handleSave} className="space-y-3">
               <Field label="Full Name">
-                <Input value={name} onChange={(e) => setName(e.target.value)} />
+                <Input
+                  value={name}
+                  placeholder="Enter your full name"
+                  onChange={(e) => setName(e.target.value)}
+                />
               </Field>
               <Field label="Email Address">
                 <Input
                   type="email"
                   value={email}
+                  placeholder="Enter your email address"
                   onChange={(e) => setEmail(e.target.value)}
                 />
               </Field>
               <Field label="Mobile Contact Number">
                 <Input
                   value={contactNumber}
+                  placeholder="Enter your mobile number"
                   onChange={(e) => setContactNumber(e.target.value)}
                 />
               </Field>
               <Field label="Home Barangay (Cebu City)">
                 <BarangaySelect
+                  key={profile?.barangay || "empty"}
                   defaultValue={barangay}
                   onChange={(val) => setBarangay(val)}
                 />
