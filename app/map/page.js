@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import "maplibre-gl/dist/maplibre-gl.css";
 import DashboardShell from "@/components/DashboardShell";
 import { Card } from "@/components/ui/Card";
 import { useAuth } from "@/components/AuthProvider";
@@ -9,8 +10,10 @@ import { useLiveCases } from "@/lib/useLiveCases";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import { subscribePublicVerifiedReports } from "@/lib/liveData";
 import { findBestMatchForReport } from "@/lib/reportMapper";
+import { createOsmRasterStyle } from "@/lib/mapStyle";
 import {
   BARANGAY_CENTROIDS,
+  CEBU_CITY_CENTER,
   filterNearbyCases,
   getBarangayCoords,
 } from "@/lib/geo";
@@ -23,32 +26,22 @@ const RADIUS_OPTIONS = [
   { label: "All Cebu City", value: 0 },
 ];
 
-const BOUNDS = {
-  minLat: 10.265,
-  maxLat: 10.375,
-  minLng: 123.845,
-  maxLng: 123.93,
-};
-
-function latLngToPercent(lat, lng) {
-  const x = ((lng - BOUNDS.minLng) / (BOUNDS.maxLng - BOUNDS.minLng)) * 100;
-  const y = ((BOUNDS.maxLat - lat) / (BOUNDS.maxLat - BOUNDS.minLat)) * 100;
-  return {
-    x: Math.max(5, Math.min(95, x)),
-    y: Math.max(5, Math.min(95, y)),
-  };
-}
-
 export default function SightingsMapPage() {
   const { user, profile } = useAuth();
   const { live, allReports, matches } = useLiveCases();
   const [publicReports, setPublicReports] = useState([]);
   const [publicError, setPublicError] = useState("");
-  const [centerBarangay, setCenterBarangay] = useState("Central");
+  const [centerBarangay, setCenterBarangay] = useState("Labangon");
   const [customCenter, setCustomCenter] = useState(null);
   const [radiusKm, setRadiusKm] = useState(0);
   const [typeFilter, setTypeFilter] = useState("all");
   const [selectedPin, setSelectedPin] = useState(null);
+  const [mapReady, setMapReady] = useState(false);
+
+  const mapContainerRef = useRef(null);
+  const mapRef = useRef(null);
+  const maplibreglRef = useRef(null);
+  const markersRef = useRef([]);
 
   const isSignedIn = Boolean(user && !user.isAnonymous);
 
@@ -80,9 +73,9 @@ export default function SightingsMapPage() {
     if (customCenter) return customCenter;
     return (
       getBarangayCoords(centerBarangay) || {
-        latitude: 10.296,
-        longitude: 123.902,
-        name: "Central",
+        latitude: CEBU_CITY_CENTER.latitude,
+        longitude: CEBU_CITY_CENTER.longitude,
+        name: "Cebu City",
       }
     );
   }, [customCenter, centerBarangay]);
@@ -121,6 +114,103 @@ export default function SightingsMapPage() {
     return findBestMatchForReport(matches, activePin.id);
   }, [activePin, isSignedIn, user?.uid, matches]);
 
+  useEffect(() => {
+    let cancelled = false;
+
+    async function initMap() {
+      if (!mapContainerRef.current) return;
+      const maplibregl = (await import("maplibre-gl")).default;
+      if (cancelled || !mapContainerRef.current) return;
+
+      maplibreglRef.current = maplibregl;
+      const map = new maplibregl.Map({
+        container: mapContainerRef.current,
+        style: createOsmRasterStyle("voyager"),
+        center: [CEBU_CITY_CENTER.longitude, CEBU_CITY_CENTER.latitude],
+        zoom: 12,
+      });
+
+      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+
+      map.on("load", () => {
+        if (!cancelled) setMapReady(true);
+      });
+
+      mapRef.current = map;
+    }
+
+    initMap();
+
+    return () => {
+      cancelled = true;
+      for (const m of markersRef.current) m.remove();
+      markersRef.current = [];
+      if (mapRef.current) {
+        mapRef.current.remove();
+        mapRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    const zoom = radiusKm === 1 ? 14.5 : radiusKm === 3 ? 13.5 : radiusKm === 5 ? 12.8 : 12;
+    map.flyTo({
+      center: [centerCoords.longitude, centerCoords.latitude],
+      zoom,
+      duration: 750,
+    });
+  }, [centerCoords, radiusKm, mapReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    const maplibregl = maplibreglRef.current;
+    if (!map || !maplibregl || !mapReady) return;
+
+    for (const m of markersRef.current) m.remove();
+    markersRef.current = [];
+
+    for (const c of nearbyCases) {
+      const isSighting = c.type === "sighting";
+      const isSelected = activePin?.id === c.id;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.style.display = "inline-flex";
+      btn.style.alignItems = "center";
+      btn.style.gap = "4px";
+      btn.style.padding = "3px 9px";
+      btn.style.borderRadius = "9999px";
+      btn.style.fontSize = "11px";
+      btn.style.fontWeight = "800";
+      btn.style.color = "#FFFFFF";
+      btn.style.background = isSighting ? "#0D9488" : "#E11D48";
+      btn.style.border = isSelected ? "2.5px solid #0B2240" : "2px solid #FFFFFF";
+      btn.style.boxShadow = "0 4px 12px rgba(15, 23, 42, 0.25)";
+      btn.style.cursor = "pointer";
+      btn.style.whiteSpace = "nowrap";
+      btn.textContent = `${isSighting ? "●" : "!"} ${c.name.split(" ")[0]}`;
+
+      btn.addEventListener("click", () => {
+        setSelectedPin(c);
+        map.flyTo({ center: [c.longitude, c.latitude], zoom: 14.2, duration: 600 });
+      });
+
+      const marker = new maplibregl.Marker({ element: btn })
+        .setLngLat([c.longitude, c.latitude])
+        .addTo(map);
+
+      markersRef.current.push(marker);
+    }
+  }, [nearbyCases, activePin?.id, mapReady]);
+
+  function handleSelectCard(c) {
+    setSelectedPin(c);
+    if (mapRef.current) {
+      mapRef.current.flyTo({ center: [c.longitude, c.latitude], zoom: 14.2, duration: 600 });
+    }
+  }
+
   function handleUseDeviceGps() {
     if (!navigator.geolocation) return;
     navigator.geolocation.getCurrentPosition((pos) => {
@@ -132,12 +222,6 @@ export default function SightingsMapPage() {
     });
   }
 
-  const bboxStr = `${(centerCoords.longitude - 0.032).toFixed(4)}%2C${(
-    centerCoords.latitude - 0.024
-  ).toFixed(4)}%2C${(centerCoords.longitude + 0.032).toFixed(4)}%2C${(
-    centerCoords.latitude + 0.024
-  ).toFixed(4)}`;
-
   return (
     <DashboardShell>
       <div className="max-w-5xl mx-auto">
@@ -147,7 +231,7 @@ export default function SightingsMapPage() {
               Cebu City Sightings &amp; Verified Cases Map
             </h1>
             <p className="text-sm text-ink-500">
-              Verified missing person reports and confirmed community sightings across Cebu City
+              Interactive MapLibre map of verified missing person reports and sightings across Cebu City
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -236,14 +320,16 @@ export default function SightingsMapPage() {
         </Card>
 
         <div className="grid lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 relative rounded-xl overflow-hidden border border-line bg-[#E4ECF5] min-h-[420px] shadow-xs">
-            <iframe
-              title="Cebu City Sightings OpenStreetMap"
-              src={`https://www.openstreetmap.org/export/embed.html?bbox=${bboxStr}&layer=mapnik&marker=${centerCoords.latitude}%2C${centerCoords.longitude}`}
-              className="absolute inset-0 w-full h-full opacity-90 pointer-events-none"
-            />
+          <div className="lg:col-span-2 relative rounded-xl overflow-hidden border border-line bg-[#E4ECF5] h-[460px] shadow-xs">
+            <div ref={mapContainerRef} className="w-full h-full" />
 
-            <div className="absolute top-3 left-3 bg-white/95 backdrop-blur-xs border border-line rounded-lg px-3 py-2 shadow-xs z-10">
+            {!mapReady && (
+              <div className="absolute inset-0 flex items-center justify-center bg-slate-100/80 text-xs font-semibold text-ink-500 pointer-events-none">
+                Loading MapLibre Cebu City map...
+              </div>
+            )}
+
+            <div className="absolute top-3 left-3 bg-white/95 backdrop-blur-xs border border-line rounded-lg px-3 py-2 shadow-xs z-10 pointer-events-none">
               <div className="text-xs font-extrabold text-navy-900">
                 📍 Centered: {customCenter ? customCenter.name : `Brgy. ${centerBarangay}`}
               </div>
@@ -252,33 +338,6 @@ export default function SightingsMapPage() {
                 {radiusKm > 0 ? `within ${radiusKm} km` : "across Cebu City"}
               </div>
             </div>
-
-            {nearbyCases.map((c) => {
-              const pos = latLngToPercent(c.latitude, c.longitude);
-              const isSighting = c.type === "sighting";
-              const isSelected = activePin?.id === c.id;
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => setSelectedPin(c)}
-                  style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
-                  className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 cursor-pointer transition-transform ${
-                    isSelected ? "scale-125" : "hover:scale-110"
-                  }`}
-                >
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold text-white shadow-md flex items-center gap-1 whitespace-nowrap ${
-                      isSighting ? "bg-teal-600" : "bg-rose-600"
-                    }`}
-                  >
-                    <span>{isSighting ? "🟢" : "🔴"}</span>
-                    <span>{c.name.split(" ")[0]}</span>
-                    <span className="opacity-85">({c.distanceKm}km)</span>
-                  </span>
-                </button>
-              );
-            })}
 
             {activePin && (
               <div className="absolute bottom-3 left-3 right-3 sm:right-auto sm:max-w-xs bg-white/95 backdrop-blur-md border border-line rounded-xl p-3.5 shadow-lg z-20 text-xs">
@@ -359,7 +418,7 @@ export default function SightingsMapPage() {
                 return (
                   <Card
                     key={c.id}
-                    onClick={() => setSelectedPin(c)}
+                    onClick={() => handleSelectCard(c)}
                     className={`p-3.5 cursor-pointer transition-all ${
                       activePin?.id === c.id
                         ? "border-brand-600 ring-2 ring-brand-100"

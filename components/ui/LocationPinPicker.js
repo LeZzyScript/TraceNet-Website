@@ -1,74 +1,124 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import "maplibre-gl/dist/maplibre-gl.css";
 import {
   BARANGAY_CENTROIDS,
   CEBU_CITY_CENTER,
   getBarangayCoords,
   inferBarangay,
 } from "@/lib/geo";
-
-const BOUNDS = {
-  minLat: 10.265,
-  maxLat: 10.375,
-  minLng: 123.845,
-  maxLng: 123.93,
-};
-
-function latLngToPercent(lat, lng) {
-  const x = ((lng - BOUNDS.minLng) / (BOUNDS.maxLng - BOUNDS.minLng)) * 100;
-  const y = ((BOUNDS.maxLat - lat) / (BOUNDS.maxLat - BOUNDS.minLat)) * 100;
-  return {
-    x: Math.max(4, Math.min(96, x)),
-    y: Math.max(4, Math.min(96, y)),
-  };
-}
+import { createOsmRasterStyle } from "@/lib/mapStyle";
 
 export default function LocationPinPicker({
   latitude,
   longitude,
-  barangay = "Labangon",
+  barangay = "Central",
   onSelectLocation,
 }) {
   const initialCoords =
     typeof latitude === "number" && typeof longitude === "number"
       ? { latitude, longitude }
-      : getBarangayCoords(barangay) || {
-          latitude: 10.308,
-          longitude: 123.875,
-        };
+      : getBarangayCoords(barangay) || CEBU_CITY_CENTER;
+
+  const containerRef = useRef(null);
+  const mapRef = useRef(null);
+  const markerRef = useRef(null);
+  const onSelectRef = useRef(onSelectLocation);
+  const barangayRef = useRef(barangay);
 
   const [pin, setPin] = useState(initialCoords);
   const [gpsStatus, setGpsStatus] = useState("");
-  const [showOsmIframe, setShowOsmIframe] = useState(true);
+  const [mapReady, setMapReady] = useState(false);
 
-  function applyCoords(lat, lng, explicitBrgy = null) {
+  useEffect(() => {
+    onSelectRef.current = onSelectLocation;
+  }, [onSelectLocation]);
+
+  useEffect(() => {
+    barangayRef.current = barangay;
+  }, [barangay]);
+
+  function applyCoords(lat, lng, explicitBrgy = null, shouldFly = false) {
     const roundedLat = Math.round(lat * 10000) / 10000;
     const roundedLng = Math.round(lng * 10000) / 10000;
     setPin({ latitude: roundedLat, longitude: roundedLng });
 
+    if (markerRef.current) {
+      markerRef.current.setLngLat([roundedLng, roundedLat]);
+    }
+    if (shouldFly && mapRef.current) {
+      mapRef.current.flyTo({ center: [roundedLng, roundedLat], zoom: 14.5, duration: 700 });
+    }
+
     const inferred =
       explicitBrgy ||
       inferBarangay({ latitude: roundedLat, longitude: roundedLng });
-    const brgyName = inferred !== "Unassigned" ? inferred : barangay || "Labangon";
-    if (onSelectLocation) {
-      onSelectLocation({
+    const brgyName = inferred !== "Unassigned" ? inferred : barangayRef.current || "";
+    if (onSelectRef.current) {
+      onSelectRef.current({
         latitude: roundedLat,
         longitude: roundedLng,
         barangay: brgyName,
-        locationText: `Brgy. ${brgyName}, Cebu City (${roundedLat.toFixed(4)}° N, ${roundedLng.toFixed(4)}° E)`,
+        locationText: brgyName
+          ? `Brgy. ${brgyName}, Cebu City (${roundedLat.toFixed(4)}° N, ${roundedLng.toFixed(4)}° E)`
+          : `Cebu City (${roundedLat.toFixed(4)}° N, ${roundedLng.toFixed(4)}° E)`,
       });
     }
   }
 
-  function handleCanvasClick(e) {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const relX = (e.clientX - rect.left) / rect.width;
-    const relY = (e.clientY - rect.top) / rect.height;
-    const lng = BOUNDS.minLng + relX * (BOUNDS.maxLng - BOUNDS.minLng);
-    const lat = BOUNDS.maxLat - relY * (BOUNDS.maxLat - BOUNDS.minLat);
-    applyCoords(lat, lng);
-  }
+  useEffect(() => {
+    let cancelled = false;
+
+    async function initMap() {
+      if (!containerRef.current) return;
+      const maplibregl = (await import("maplibre-gl")).default;
+      if (cancelled || !containerRef.current) return;
+
+      const map = new maplibregl.Map({
+        container: containerRef.current,
+        style: createOsmRasterStyle("voyager"),
+        center: [initialCoords.longitude, initialCoords.latitude],
+        zoom: 13,
+      });
+
+      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+
+      const marker = new maplibregl.Marker({ color: "#E11D48", draggable: true })
+        .setLngLat([initialCoords.longitude, initialCoords.latitude])
+        .addTo(map);
+
+      marker.on("dragend", () => {
+        const pos = marker.getLngLat();
+        applyCoords(pos.lat, pos.lng, null, false);
+      });
+
+      map.on("click", (e) => {
+        applyCoords(e.lngLat.lat, e.lngLat.lng, null, false);
+      });
+
+      map.on("load", () => {
+        if (!cancelled) setMapReady(true);
+      });
+
+      mapRef.current = map;
+      markerRef.current = marker;
+    }
+
+    initMap();
+
+    return () => {
+      cancelled = true;
+      if (markerRef.current) {
+        markerRef.current.remove();
+        markerRef.current = null;
+      }
+      if (mapRef.current) {
+        mapRef.current.remove();
+        mapRef.current = null;
+      }
+    };
+  }, []);
 
   function handleUseGps() {
     if (!navigator.geolocation) {
@@ -79,22 +129,15 @@ export default function LocationPinPicker({
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setGpsStatus("GPS pin locked!");
-        applyCoords(pos.coords.latitude, pos.coords.longitude);
+        applyCoords(pos.coords.latitude, pos.coords.longitude, null, true);
         setTimeout(() => setGpsStatus(""), 3000);
       },
       () => {
-        setGpsStatus("Could not read device GPS — click map or choose barangay below.");
+        setGpsStatus("Could not read device GPS — click or drag the pin on the map.");
       },
       { enableHighAccuracy: true, timeout: 6000 }
     );
   }
-
-  const pinPos = latLngToPercent(pin.latitude, pin.longitude);
-  const bboxStr = `${(pin.longitude - 0.018).toFixed(4)}%2C${(
-    pin.latitude - 0.012
-  ).toFixed(4)}%2C${(pin.longitude + 0.018).toFixed(4)}%2C${(
-    pin.latitude + 0.012
-  ).toFixed(4)}`;
 
   return (
     <div className="rounded-lg border border-line bg-slate-50/80 p-3.5 space-y-3">
@@ -104,25 +147,16 @@ export default function LocationPinPicker({
             <span>🗺️</span> Pin Exact Location on Cebu City Map
           </div>
           <div className="text-[11px] text-ink-400">
-            Click anywhere on the map or select a barangay to drop a GPS pin
+            Click anywhere or drag the red pin on the MapLibre map to set exact coordinates
           </div>
         </div>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={handleUseGps}
-            className="px-2.5 py-1.5 rounded-md bg-brand-600 hover:bg-brand-700 text-white text-[11px] font-bold transition-colors cursor-pointer"
-          >
-            📍 Use Device GPS
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowOsmIframe((v) => !v)}
-            className="px-2.5 py-1.5 rounded-md bg-white border border-line text-ink-700 text-[11px] font-semibold hover:bg-slate-100 cursor-pointer"
-          >
-            {showOsmIframe ? "Tactical Grid" : "OSM Street View"}
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={handleUseGps}
+          className="px-2.5 py-1.5 rounded-md bg-brand-600 hover:bg-brand-700 text-white text-[11px] font-bold transition-colors cursor-pointer"
+        >
+          📍 Use Device GPS
+        </button>
       </div>
 
       {gpsStatus && (
@@ -131,54 +165,13 @@ export default function LocationPinPicker({
         </div>
       )}
 
-      <div
-        onClick={handleCanvasClick}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") handleCanvasClick(e);
-        }}
-        className="relative h-56 w-full rounded-lg overflow-hidden border border-slate-300 bg-[#E4ECF5] cursor-crosshair select-none"
-      >
-        {showOsmIframe && (
-          <iframe
-            title="Cebu City OpenStreetMap"
-            src={`https://www.openstreetmap.org/export/embed.html?bbox=${bboxStr}&layer=mapnik&marker=${pin.latitude}%2C${pin.longitude}`}
-            className="absolute inset-0 w-full h-full pointer-events-none opacity-85"
-          />
-        )}
-
-        {BARANGAY_CENTROIDS.slice(0, 12).map((b) => {
-          const pos = latLngToPercent(b.latitude, b.longitude);
-          return (
-            <button
-              key={b.name}
-              type="button"
-              onClick={(ev) => {
-                ev.stopPropagation();
-                applyCoords(b.latitude, b.longitude, b.name);
-              }}
-              style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
-              className="absolute -translate-x-1/2 -translate-y-1/2 group z-10 cursor-pointer"
-              title={`Pin Brgy. ${b.name}`}
-            >
-              <span className="block w-2.5 h-2.5 rounded-full bg-navy-900/70 border border-white group-hover:scale-125 transition-transform" />
-              <span className="hidden sm:inline-block mt-0.5 px-1.5 py-0.5 rounded bg-white/90 text-[9px] font-bold text-navy-900 shadow-xs whitespace-nowrap">
-                {b.name}
-              </span>
-            </button>
-          );
-        })}
-
-        <div
-          style={{ left: `${pinPos.x}%`, top: `${pinPos.y}%` }}
-          className="absolute -translate-x-1/2 -translate-y-full z-20 pointer-events-none transition-all duration-150"
-        >
-          <div className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold shadow-md whitespace-nowrap mb-0.5">
-            📍 Pinned ({pin.latitude.toFixed(4)}, {pin.longitude.toFixed(4)})
+      <div className="relative h-64 w-full rounded-lg overflow-hidden border border-slate-300 bg-[#E4ECF5]">
+        <div ref={containerRef} className="w-full h-full" />
+        {!mapReady && (
+          <div className="absolute inset-0 flex items-center justify-center bg-slate-100/80 text-xs font-semibold text-ink-500 pointer-events-none">
+            Loading MapLibre map...
           </div>
-          <div className="w-3.5 h-3.5 rounded-full bg-rose-600 border-2 border-white mx-auto shadow-md" />
-        </div>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
@@ -189,7 +182,7 @@ export default function LocationPinPicker({
           <button
             key={b.name}
             type="button"
-            onClick={() => applyCoords(b.latitude, b.longitude, b.name)}
+            onClick={() => applyCoords(b.latitude, b.longitude, b.name, true)}
             className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white border border-line text-ink-700 hover:border-brand-600 hover:text-brand-600 transition-colors cursor-pointer"
           >
             {b.name}
@@ -202,10 +195,9 @@ export default function LocationPinPicker({
           Coordinates: {pin.latitude.toFixed(4)}° N, {pin.longitude.toFixed(4)}° E
         </span>
         <span className="text-emerald-700 font-sans font-bold">
-          ✓ PostGIS / Firestore Ready
+          ✓ MapLibre GL · GPS Ready
         </span>
       </div>
     </div>
   );
 }
-
