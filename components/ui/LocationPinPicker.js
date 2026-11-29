@@ -1,13 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import "maplibre-gl/dist/maplibre-gl.css";
 import {
   BARANGAY_CENTROIDS,
   CEBU_CITY_CENTER,
   getBarangayCoords,
   inferBarangay,
 } from "@/lib/geo";
-import { projectToCebuMap, unprojectFromCebuMap } from "@/lib/mapStyle";
+import { loadMapLibre, OPENFREEMAP_LIBERTY_STYLE } from "@/lib/mapStyle";
 
 export default function LocationPinPicker({
   latitude,
@@ -20,20 +21,42 @@ export default function LocationPinPicker({
       ? { latitude, longitude }
       : getBarangayCoords(barangay) || CEBU_CITY_CENTER;
 
+  const containerRef = useRef(null);
+  const mapRef = useRef(null);
+  const markerRef = useRef(null);
+  const onSelectRef = useRef(onSelectLocation);
+  const barangayRef = useRef(barangay);
+
   const [pin, setPin] = useState(initialCoords);
   const [gpsStatus, setGpsStatus] = useState("");
+  const [mapState, setMapState] = useState("loading");
 
-  function applyCoords(lat, lng, explicitBrgy = null) {
+  useEffect(() => {
+    onSelectRef.current = onSelectLocation;
+  }, [onSelectLocation]);
+
+  useEffect(() => {
+    barangayRef.current = barangay;
+  }, [barangay]);
+
+  function applyCoords(lat, lng, explicitBrgy = null, shouldFly = false) {
     const roundedLat = Math.round(lat * 10000) / 10000;
     const roundedLng = Math.round(lng * 10000) / 10000;
     setPin({ latitude: roundedLat, longitude: roundedLng });
 
+    if (markerRef.current) {
+      markerRef.current.setLngLat([roundedLng, roundedLat]);
+    }
+    if (shouldFly && mapRef.current) {
+      mapRef.current.flyTo({ center: [roundedLng, roundedLat], zoom: 14.5, duration: 700 });
+    }
+
     const inferred =
       explicitBrgy ||
       inferBarangay({ latitude: roundedLat, longitude: roundedLng });
-    const brgyName = inferred !== "Unassigned" ? inferred : barangay || "";
-    if (onSelectLocation) {
-      onSelectLocation({
+    const brgyName = inferred !== "Unassigned" ? inferred : barangayRef.current || "";
+    if (onSelectRef.current) {
+      onSelectRef.current({
         latitude: roundedLat,
         longitude: roundedLng,
         barangay: brgyName,
@@ -44,13 +67,66 @@ export default function LocationPinPicker({
     }
   }
 
-  function handleMapClick(e) {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const relX = (e.clientX - rect.left) / rect.width;
-    const relY = (e.clientY - rect.top) / rect.height;
-    const coords = unprojectFromCebuMap(relX, relY);
-    applyCoords(coords.latitude, coords.longitude);
-  }
+  useEffect(() => {
+    let cancelled = false;
+
+    async function initMap() {
+      if (!containerRef.current) return;
+      try {
+        const maplibregl = await loadMapLibre();
+        if (cancelled || !containerRef.current || !maplibregl?.Map) return;
+
+        const map = new maplibregl.Map({
+          container: containerRef.current,
+          style: OPENFREEMAP_LIBERTY_STYLE,
+          center: [initialCoords.longitude, initialCoords.latitude],
+          zoom: 13.2,
+        });
+
+        map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+
+        const marker = new maplibregl.Marker({ color: "#E11D48", draggable: true })
+          .setLngLat([initialCoords.longitude, initialCoords.latitude])
+          .addTo(map);
+
+        marker.on("dragend", () => {
+          const pos = marker.getLngLat();
+          applyCoords(pos.lat, pos.lng, null, false);
+        });
+
+        map.on("click", (e) => {
+          applyCoords(e.lngLat.lat, e.lngLat.lng, null, false);
+        });
+
+        map.on("load", () => {
+          if (!cancelled) setMapState("ready");
+        });
+
+        map.on("error", () => {
+          if (!cancelled) setMapState((prev) => (prev === "ready" ? prev : "error"));
+        });
+
+        mapRef.current = map;
+        markerRef.current = marker;
+      } catch {
+        if (!cancelled) setMapState("error");
+      }
+    }
+
+    initMap();
+
+    return () => {
+      cancelled = true;
+      if (markerRef.current) {
+        markerRef.current.remove();
+        markerRef.current = null;
+      }
+      if (mapRef.current) {
+        mapRef.current.remove();
+        mapRef.current = null;
+      }
+    };
+  }, []);
 
   function handleUseGps() {
     if (!navigator.geolocation) {
@@ -61,17 +137,15 @@ export default function LocationPinPicker({
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setGpsStatus("GPS pin locked!");
-        applyCoords(pos.coords.latitude, pos.coords.longitude);
+        applyCoords(pos.coords.latitude, pos.coords.longitude, null, true);
         setTimeout(() => setGpsStatus(""), 3000);
       },
       () => {
-        setGpsStatus("Could not read device GPS — click on the map or pick a barangay below.");
+        setGpsStatus("Could not read device GPS — click or drag the pin on the map.");
       },
       { enableHighAccuracy: true, timeout: 6000 }
     );
   }
-
-  const pinPos = projectToCebuMap(pin.latitude, pin.longitude);
 
   return (
     <div className="rounded-lg border border-line bg-slate-50/80 p-3.5 space-y-3">
@@ -81,7 +155,7 @@ export default function LocationPinPicker({
             <span>🗺️</span> Pin Exact Location on Cebu City Map
           </div>
           <div className="text-[11px] text-ink-400">
-            Click anywhere on the Cebu City map or pick a barangay to drop a GPS pin
+            Click anywhere or drag the red pin on the MapLibre map to set exact coordinates
           </div>
         </div>
         <button
@@ -99,30 +173,18 @@ export default function LocationPinPicker({
         </div>
       )}
 
-      <div
-        onClick={handleMapClick}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") handleMapClick(e);
-        }}
-        className="relative aspect-square max-h-72 w-full rounded-lg overflow-hidden border border-slate-300 bg-[#E4ECF5] cursor-crosshair select-none"
-      >
-        <img
-          src="/cebu-city-map.png"
-          alt="Cebu City street map"
-          className="w-full h-full object-cover"
-        />
-
-        <div
-          style={{ left: `${pinPos.x}%`, top: `${pinPos.y}%` }}
-          className="absolute -translate-x-1/2 -translate-y-full z-20 pointer-events-none transition-all duration-150"
-        >
-          <div className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold shadow-md whitespace-nowrap mb-0.5">
-            📍 Pinned ({pin.latitude.toFixed(4)}, {pin.longitude.toFixed(4)})
+      <div className="relative h-64 w-full rounded-lg overflow-hidden border border-slate-300 bg-[#E4ECF5]">
+        <div ref={containerRef} className="w-full h-full" />
+        {mapState === "loading" && (
+          <div className="absolute inset-0 flex items-center justify-center bg-slate-100/80 text-xs font-semibold text-ink-500 pointer-events-none">
+            Loading MapLibre map...
           </div>
-          <div className="w-3.5 h-3.5 rounded-full bg-rose-600 border-2 border-white mx-auto shadow-md" />
-        </div>
+        )}
+        {mapState === "error" && (
+          <div className="absolute inset-0 flex items-center justify-center bg-slate-100 text-xs text-ink-600 px-4 text-center">
+            MapLibre WebGL could not initialize — use Quick Pin barangays below or Device GPS.
+          </div>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
@@ -133,7 +195,7 @@ export default function LocationPinPicker({
           <button
             key={b.name}
             type="button"
-            onClick={() => applyCoords(b.latitude, b.longitude, b.name)}
+            onClick={() => applyCoords(b.latitude, b.longitude, b.name, true)}
             className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white border border-line text-ink-700 hover:border-brand-600 hover:text-brand-600 transition-colors cursor-pointer"
           >
             {b.name}
@@ -146,7 +208,7 @@ export default function LocationPinPicker({
           Coordinates: {pin.latitude.toFixed(4)}° N, {pin.longitude.toFixed(4)}° E
         </span>
         <span className="text-emerald-700 font-sans font-bold">
-          ✓ Cebu City Map Ready
+          ✓ MapLibre GL · GPS Ready
         </span>
       </div>
     </div>
