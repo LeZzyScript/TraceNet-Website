@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import DashboardShell from "@/components/DashboardShell";
 import { Card, SectionLabel } from "@/components/ui/Card";
 import { Field, Input } from "@/components/ui/Input";
@@ -39,7 +40,9 @@ const SAFETY_TIPS = [
 ];
 
 export default function CitizenProfilePage() {
+  const router = useRouter();
   const { user, profile } = useAuth();
+  const isSignedIn = Boolean(user && !user.isAnonymous);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [contactNumber, setContactNumber] = useState("");
@@ -70,6 +73,10 @@ export default function CitizenProfilePage() {
 
   function handleSave(e) {
     e.preventDefault();
+    if (!isSignedIn) {
+      router.push("/sign-in");
+      return;
+    }
     setSavedToast(true);
     setTimeout(() => setSavedToast(false), 3000);
   }
@@ -100,10 +107,16 @@ export default function CitizenProfilePage() {
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="font-head font-extrabold text-lg text-navy-900">
-                  {name || "Citizen Account"}
+                  {isSignedIn ? name || "Citizen Account" : "Guest Account"}
                 </h2>
-                <span className="text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-brand-100 text-brand-600">
-                  Verified Citizen
+                <span
+                  className={`text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full ${
+                    isSignedIn
+                      ? "bg-brand-100 text-brand-600"
+                      : "bg-slate-100 text-ink-500"
+                  }`}
+                >
+                  {isSignedIn ? "Verified Citizen" : "Not Signed In"}
                 </span>
               </div>
               <div className="text-xs text-ink-500 mt-0.5">
@@ -153,9 +166,15 @@ export default function CitizenProfilePage() {
                   onChange={(val) => setBarangay(val)}
                 />
               </Field>
-              <Button type="submit" variant="primary" className="w-full !mt-4">
-                Save Profile Changes
-              </Button>
+              {isSignedIn ? (
+                <Button type="submit" variant="primary" className="w-full !mt-4">
+                  Save Profile Changes
+                </Button>
+              ) : (
+                <Button href="/sign-in" variant="primary" className="w-full !mt-4">
+                  Log In to Save Profile
+                </Button>
+              )}
             </form>
           </Card>
 
