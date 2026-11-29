@@ -126,6 +126,7 @@ export default function CCPOStationStaffPage() {
 
   return (
     <CCPOShell
+      requireAdmin
       title={`${assignedStation || "CCPO Station"} — Officer Accounts`}
       subtitle="CCPO Station Admin Only · Manage Police Officers for Your Station"
     >

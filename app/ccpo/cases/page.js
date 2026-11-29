@@ -266,15 +266,8 @@ export default function CCPOCasesPage() {
           <span>
             {filtered.length === 0
               ? "No cases to show"
-              : `Showing 1–${filtered.length} of ${totalCases} cases`}
+              : `Showing ${filtered.length} of ${totalCases} live case(s)`}
           </span>
-          <div className="flex items-center gap-1">
-            <span className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-400">‹</span>
-            <span className="px-2.5 py-1 rounded-lg bg-[#0B2240] text-white font-bold">1</span>
-            <span className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer">2</span>
-            <span className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer">3</span>
-            <span className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-600 cursor-pointer">›</span>
-          </div>
         </div>
       </div>
 
@@ -364,7 +357,11 @@ export default function CCPOCasesPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">
                   <div className="flex flex-wrap gap-2">
                     <Link
-                      href="/match-alert"
+                      href={
+                        selectedCase.matchId
+                          ? `/ccpo/alerts?id=${selectedCase.matchId}`
+                          : "/ccpo/alerts"
+                      }
                       className="px-3.5 py-2 rounded-xl bg-blue-50 text-[#1967D2] border border-blue-200 font-bold hover:bg-blue-100"
                     >
                       🔍 FISWG Match Rubric
