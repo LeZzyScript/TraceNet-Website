@@ -105,13 +105,13 @@ export default function CebuMap() {
           <div className="relative aspect-square max-h-[460px] w-full rounded-lg overflow-hidden bg-navy-950">
             <img
               src="/cebu-city-map.png"
-              alt="Cebu City barangay coverage map"
+              alt="Cebu City map"
               className="w-full h-full object-cover select-none"
             />
-            <div className="absolute inset-0 bg-navy-950/15 pointer-events-none" />
+            <div className="absolute inset-0 bg-navy-950/10 pointer-events-none" />
 
             <div className="absolute top-3 left-3 z-10 bg-navy-950/90 backdrop-blur-xs border border-white/15 rounded-lg px-3 py-2 text-[11px] pointer-events-none">
-              <div className="font-bold text-white">Cebu City Coverage Network</div>
+              <div className="font-bold text-white">Cebu City Coverage Map</div>
               <div className="flex items-center gap-3 mt-1 text-white/80">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="w-2.5 h-2.5 rounded-full bg-[#0E8FA3] border border-white inline-block" />
@@ -163,7 +163,7 @@ export default function CebuMap() {
             )}
           </div>
           <p className="text-center text-[11px] text-white/45 mt-2.5">
-            Cebu City Street Map · Click any barangay pill or marker to inspect coverage
+            Cebu City Map · Select a barangay pill or marker to inspect coverage
           </p>
         </div>
       </div>
