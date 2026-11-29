@@ -101,7 +101,7 @@ export default function LocationPinPicker({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="text-xs font-extrabold text-navy-900 flex items-center gap-1.5">
-            <span>🗺️</span> Pin Exact Location on Cebu City Map (Objective 3 · IT-C7)
+            <span>🗺️</span> Pin Exact Location on Cebu City Map
           </div>
           <div className="text-[11px] text-ink-400">
             Click anywhere on the map or select a barangay to drop a GPS pin

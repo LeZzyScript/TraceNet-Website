@@ -21,8 +21,16 @@ export default function DashboardShell({ children }) {
   const { user, profile } = useAuth();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  const displayName = profile?.name || user?.displayName || "Juan dela Cruz";
-  const firstName = displayName.split(" ")[0] || "Juan";
+  const isSignedIn = Boolean(user && !user.isAnonymous);
+  const displayName = isSignedIn
+    ? profile?.name || user?.displayName || user?.email || "Citizen"
+    : "Guest";
+  const firstName = isSignedIn ? displayName.split(" ")[0] : null;
+  const barangaySubtitle = isSignedIn
+    ? profile?.barangay
+      ? `Brgy. ${profile.barangay}`
+      : "Cebu City"
+    : "Guest session";
 
   async function handleLogout() {
     try {
@@ -65,15 +73,24 @@ export default function DashboardShell({ children }) {
           <div className="text-xs text-white/40 mb-3">
             {displayName}
             <br />
-            Brgy. Labangon
+            {barangaySubtitle}
           </div>
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="flex items-center gap-2 text-xs font-semibold text-white/60 hover:text-white transition-colors cursor-pointer"
-          >
-            <span>↩</span> Log out
-          </button>
+          {isSignedIn ? (
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="flex items-center gap-2 text-xs font-semibold text-white/60 hover:text-white transition-colors cursor-pointer"
+            >
+              <span>↩</span> Log out
+            </button>
+          ) : (
+            <Link
+              href="/sign-in"
+              className="flex items-center gap-2 text-xs font-semibold text-white/70 hover:text-white transition-colors"
+            >
+              <span>→</span> Sign in
+            </Link>
+          )}
         </div>
       </aside>
 
@@ -116,13 +133,23 @@ export default function DashboardShell({ children }) {
               })}
             </nav>
             <div className="px-5 py-4 border-t border-white/10">
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="text-xs font-semibold text-white/70 hover:text-white"
-              >
-                ↩ Log out ({firstName})
-              </button>
+              {isSignedIn ? (
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="text-xs font-semibold text-white/70 hover:text-white"
+                >
+                  ↩ Log out ({firstName})
+                </button>
+              ) : (
+                <Link
+                  href="/sign-in"
+                  onClick={() => setDrawerOpen(false)}
+                  className="text-xs font-semibold text-white/70 hover:text-white"
+                >
+                  → Sign in
+                </Link>
+              )}
             </div>
           </aside>
         </div>
@@ -144,16 +171,25 @@ export default function DashboardShell({ children }) {
               <span className="font-head font-extrabold text-navy-900">TraceNet</span>
             </div>
             <div className="hidden md:block font-head font-bold text-navy-900">
-              Welcome back, {firstName}
+              {isSignedIn ? `Welcome back, ${firstName}` : "TraceNet Citizen Portal"}
             </div>
             <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="hidden sm:inline-flex text-xs font-semibold text-ink-500 hover:text-ink-900 cursor-pointer"
-              >
-                Log out
-              </button>
+              {isSignedIn ? (
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="hidden sm:inline-flex text-xs font-semibold text-ink-500 hover:text-ink-900 cursor-pointer"
+                >
+                  Log out
+                </button>
+              ) : (
+                <Link
+                  href="/sign-in"
+                  className="hidden sm:inline-flex text-xs font-semibold text-brand-600 hover:text-navy-900"
+                >
+                  Sign in
+                </Link>
+              )}
               <Link
                 href="/profile"
                 className="w-9 h-9 rounded-full bg-brand-100 text-brand-600 flex items-center justify-center text-sm hover:ring-2 hover:ring-brand-600/30 transition-all"

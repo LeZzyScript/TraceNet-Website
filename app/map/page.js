@@ -98,7 +98,7 @@ export default function SightingsMapPage() {
               Cebu City Sightings &amp; Nearby Cases Map
             </h1>
             <p className="text-sm text-ink-500">
-              Objective 3: Pinned case locations, adjustable radius filter, and proximity alerts
+              Pinned case locations, adjustable radius filter, and proximity alerts
             </p>
           </div>
           <div className="flex items-center gap-2">

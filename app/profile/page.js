@@ -41,7 +41,7 @@ const SAFETY_TIPS = [
 export default function CitizenProfilePage() {
   const { user, profile } = useAuth();
   const [name, setName] = useState(
-    profile?.name || user?.displayName || "Juan dela Cruz"
+    profile?.name || user?.displayName || ""
   );
   const [email, setEmail] = useState(user?.email || "juan@example.com");
   const [contactNumber, setContactNumber] = useState(

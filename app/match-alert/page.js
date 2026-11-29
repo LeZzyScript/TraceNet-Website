@@ -278,7 +278,7 @@ function MatchAlertInner() {
             <div className="bg-slate-50 border border-line rounded-lg p-4 mb-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-extrabold uppercase tracking-wider text-ink-500">
-                  Objective 2: 80/20 AI Similarity Breakdown
+                  80/20 AI Similarity Breakdown
                 </span>
                 <span className="text-[11px] font-mono font-bold text-navy-900 bg-white px-2.5 py-0.5 rounded border border-line">
                   Overall = 0.80 × Face + 0.20 × Text
@@ -366,7 +366,7 @@ function MatchAlertInner() {
                   FISWG Morphological Evaluation Rubric
                 </h2>
                 <p className="text-xs text-ink-500">
-                  Forensic facial comparison checklist required before official match confirmation (Test ID: AI-PU-002 / IT-P4)
+                  Forensic facial comparison checklist required before official match confirmation
                 </p>
               </div>
               <span
@@ -485,7 +485,7 @@ function MatchAlertInner() {
                 <strong>RA 10173 (Data Privacy Act of 2012) Compliance:</strong> Biometric
                 embeddings (512-d vectors) are used exclusively for missing-person
                 identification. Unmatched candidate comparisons are automatically purged
-                upon case resolution (Test ID: IT-P6).
+                upon case resolution.
               </span>
             </div>
           </Card>
