@@ -32,8 +32,8 @@ export default function DataModeBanner({
   return (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-semibold text-amber-800">
       <span>
-        Demo data — these are sample cases, not real reports.
-        {!configured && " (Firebase is not configured in .env.local.)"}
+        Demo mode — Firebase is not configured on this deployment.
+        {!configured && " Add NEXT_PUBLIC_FIREBASE_* in Vercel Project Settings and redeploy."}
       </span>
       {configured && loginHref && (
         <Link href={loginHref} className="font-bold text-[#1967D2] hover:underline">

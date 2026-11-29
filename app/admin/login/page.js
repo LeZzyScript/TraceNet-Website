@@ -8,21 +8,21 @@ import { friendlyAuthError, signInForPortal } from "@/lib/auth";
 
 export default function AdminLoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState(
-    isFirebaseConfigured ? "" : "Adm. Rosa Flores — rosa@admin.gov"
-  );
-  const [password, setPassword] = useState(isFirebaseConfigured ? "" : "••••••••••••");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   async function handleLogin(e) {
     e.preventDefault();
+    setError("");
     if (!isFirebaseConfigured) {
-      router.push("/admin");
+      setError(
+        "Firebase is not configured on this deployment. Add NEXT_PUBLIC_FIREBASE_* environment variables in Vercel Project Settings and redeploy to sign in."
+      );
       return;
     }
     setSubmitting(true);
-    setError("");
     try {
       await signInForPortal(email, password, "admin");
       router.push("/admin");

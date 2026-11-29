@@ -17,8 +17,18 @@ const navItems = [
 export default function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const pathname = usePathname();
-  const { user } = useAuth();
+  const { user, role } = useAuth();
   const isSignedIn = Boolean(user && !user.isAnonymous);
+  const dashboardHref =
+    role === "barangay_admin"
+      ? "/barangay/admin"
+      : role === "barangay_official"
+      ? "/barangay/dashboard"
+      : role === "ccpo_admin" || role === "ccpo_officer"
+      ? "/ccpo/dashboard"
+      : role === "admin"
+      ? "/admin"
+      : "/dashboard";
 
   return (
     <header className="sticky top-0 z-50 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
@@ -63,7 +73,7 @@ export default function Navbar() {
 
         <div className="hidden sm:flex items-center gap-2 shrink-0">
           {isSignedIn ? (
-            <Button href="/dashboard" variant="ghost" className="text-xs px-3.5 py-2 whitespace-nowrap">
+            <Button href={dashboardHref} variant="ghost" className="text-xs px-3.5 py-2 whitespace-nowrap">
               My Dashboard
             </Button>
           ) : (
@@ -125,7 +135,7 @@ export default function Navbar() {
           </div>
           <div className="pt-2 border-t border-slate-100 grid grid-cols-2 gap-2.5">
             <Link
-              href={isSignedIn ? "/dashboard" : "/sign-in"}
+              href={isSignedIn ? dashboardHref : "/sign-in"}
               onClick={() => setMobileMenuOpen(false)}
               className="text-center py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50"
             >

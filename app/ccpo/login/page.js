@@ -15,12 +15,14 @@ export default function CCPOLoginPage() {
 
   async function handleCommandSignIn(e) {
     e.preventDefault();
+    setError("");
     if (!isFirebaseConfigured) {
-      router.push("/ccpo/dashboard");
+      setError(
+        "Firebase is not configured on this deployment. Add NEXT_PUBLIC_FIREBASE_* environment variables in Vercel Project Settings and redeploy to sign in."
+      );
       return;
     }
     setSubmitting(true);
-    setError("");
     try {
       await signInForPortal(badgeEmail, password, "ccpo");
       router.push("/ccpo/dashboard");
