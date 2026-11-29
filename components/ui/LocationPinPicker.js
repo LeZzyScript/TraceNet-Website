@@ -8,7 +8,11 @@ import {
   getBarangayCoords,
   inferBarangay,
 } from "@/lib/geo";
-import { createOsmRasterStyle } from "@/lib/mapStyle";
+import {
+  OPENFREEMAP_LIBERTY_STYLE,
+  projectToCebuMap,
+  unprojectFromCebuMap,
+} from "@/lib/mapStyle";
 
 export default function LocationPinPicker({
   latitude,
@@ -29,7 +33,7 @@ export default function LocationPinPicker({
 
   const [pin, setPin] = useState(initialCoords);
   const [gpsStatus, setGpsStatus] = useState("");
-  const [mapReady, setMapReady] = useState(false);
+  const [mapMode, setMapMode] = useState("loading");
 
   useEffect(() => {
     onSelectRef.current = onSelectLocation;
@@ -69,46 +73,73 @@ export default function LocationPinPicker({
 
   useEffect(() => {
     let cancelled = false;
+    let settled = false;
+    const timeoutId = setTimeout(() => {
+      if (!cancelled && !settled) {
+        setMapMode("static");
+      }
+    }, 3500);
 
     async function initMap() {
       if (!containerRef.current) return;
-      const maplibregl = (await import("maplibre-gl")).default;
-      if (cancelled || !containerRef.current) return;
+      try {
+        const maplibregl = (await import("maplibre-gl")).default;
+        if (cancelled || !containerRef.current) return;
 
-      const map = new maplibregl.Map({
-        container: containerRef.current,
-        style: createOsmRasterStyle("voyager"),
-        center: [initialCoords.longitude, initialCoords.latitude],
-        zoom: 13,
-      });
+        const map = new maplibregl.Map({
+          container: containerRef.current,
+          style: OPENFREEMAP_LIBERTY_STYLE,
+          center: [initialCoords.longitude, initialCoords.latitude],
+          zoom: 13,
+        });
 
-      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+        map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 
-      const marker = new maplibregl.Marker({ color: "#E11D48", draggable: true })
-        .setLngLat([initialCoords.longitude, initialCoords.latitude])
-        .addTo(map);
+        const marker = new maplibregl.Marker({ color: "#E11D48", draggable: true })
+          .setLngLat([initialCoords.longitude, initialCoords.latitude])
+          .addTo(map);
 
-      marker.on("dragend", () => {
-        const pos = marker.getLngLat();
-        applyCoords(pos.lat, pos.lng, null, false);
-      });
+        marker.on("dragend", () => {
+          const pos = marker.getLngLat();
+          applyCoords(pos.lat, pos.lng, null, false);
+        });
 
-      map.on("click", (e) => {
-        applyCoords(e.lngLat.lat, e.lngLat.lng, null, false);
-      });
+        map.on("click", (e) => {
+          applyCoords(e.lngLat.lat, e.lngLat.lng, null, false);
+        });
 
-      map.on("load", () => {
-        if (!cancelled) setMapReady(true);
-      });
+        map.on("load", () => {
+          if (!cancelled) {
+            settled = true;
+            clearTimeout(timeoutId);
+            setMapMode("maplibre");
+          }
+        });
 
-      mapRef.current = map;
-      markerRef.current = marker;
+        map.on("error", () => {
+          if (!cancelled && !settled) {
+            settled = true;
+            clearTimeout(timeoutId);
+            setMapMode("static");
+          }
+        });
+
+        mapRef.current = map;
+        markerRef.current = marker;
+      } catch {
+        if (!cancelled) {
+          settled = true;
+          clearTimeout(timeoutId);
+          setMapMode("static");
+        }
+      }
     }
 
     initMap();
 
     return () => {
       cancelled = true;
+      clearTimeout(timeoutId);
       if (markerRef.current) {
         markerRef.current.remove();
         markerRef.current = null;
@@ -119,6 +150,14 @@ export default function LocationPinPicker({
       }
     };
   }, []);
+
+  function handleStaticClick(e) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = (e.clientX - rect.left) / rect.width;
+    const relY = (e.clientY - rect.top) / rect.height;
+    const coords = unprojectFromCebuMap(relX, relY);
+    applyCoords(coords.latitude, coords.longitude, null, false);
+  }
 
   function handleUseGps() {
     if (!navigator.geolocation) {
@@ -133,11 +172,13 @@ export default function LocationPinPicker({
         setTimeout(() => setGpsStatus(""), 3000);
       },
       () => {
-        setGpsStatus("Could not read device GPS — click or drag the pin on the map.");
+        setGpsStatus("Could not read device GPS — click on the map or pick a barangay below.");
       },
       { enableHighAccuracy: true, timeout: 6000 }
     );
   }
+
+  const staticPos = projectToCebuMap(pin.latitude, pin.longitude);
 
   return (
     <div className="rounded-lg border border-line bg-slate-50/80 p-3.5 space-y-3">
@@ -147,7 +188,7 @@ export default function LocationPinPicker({
             <span>🗺️</span> Pin Exact Location on Cebu City Map
           </div>
           <div className="text-[11px] text-ink-400">
-            Click anywhere or drag the red pin on the MapLibre map to set exact coordinates
+            Click anywhere on the Cebu City map or pick a barangay to drop a GPS pin
           </div>
         </div>
         <button
@@ -166,10 +207,35 @@ export default function LocationPinPicker({
       )}
 
       <div className="relative h-64 w-full rounded-lg overflow-hidden border border-slate-300 bg-[#E4ECF5]">
-        <div ref={containerRef} className="w-full h-full" />
-        {!mapReady && (
-          <div className="absolute inset-0 flex items-center justify-center bg-slate-100/80 text-xs font-semibold text-ink-500 pointer-events-none">
-            Loading MapLibre map...
+        <div
+          ref={containerRef}
+          className={`w-full h-full ${mapMode === "static" ? "hidden" : ""}`}
+        />
+
+        {mapMode !== "maplibre" && (
+          <div
+            onClick={handleStaticClick}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") handleStaticClick(e);
+            }}
+            className="absolute inset-0 cursor-crosshair select-none"
+          >
+            <img
+              src="/cebu-city-map.png"
+              alt="Cebu City street map"
+              className="w-full h-full object-cover"
+            />
+            <div
+              style={{ left: `${staticPos.x}%`, top: `${staticPos.y}%` }}
+              className="absolute -translate-x-1/2 -translate-y-full z-20 pointer-events-none transition-all duration-150"
+            >
+              <div className="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold shadow-md whitespace-nowrap mb-0.5">
+                📍 Pinned ({pin.latitude.toFixed(4)}, {pin.longitude.toFixed(4)})
+              </div>
+              <div className="w-3.5 h-3.5 rounded-full bg-rose-600 border-2 border-white mx-auto shadow-md" />
+            </div>
           </div>
         )}
       </div>
@@ -195,7 +261,7 @@ export default function LocationPinPicker({
           Coordinates: {pin.latitude.toFixed(4)}° N, {pin.longitude.toFixed(4)}° E
         </span>
         <span className="text-emerald-700 font-sans font-bold">
-          ✓ MapLibre GL · GPS Ready
+          ✓ {mapMode === "maplibre" ? "MapLibre GL Active" : "Cebu City Map Ready"}
         </span>
       </div>
     </div>

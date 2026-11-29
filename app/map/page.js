@@ -10,7 +10,7 @@ import { useLiveCases } from "@/lib/useLiveCases";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import { subscribePublicVerifiedReports } from "@/lib/liveData";
 import { findBestMatchForReport } from "@/lib/reportMapper";
-import { createOsmRasterStyle } from "@/lib/mapStyle";
+import { OPENFREEMAP_LIBERTY_STYLE, projectToCebuMap } from "@/lib/mapStyle";
 import {
   BARANGAY_CENTROIDS,
   CEBU_CITY_CENTER,
@@ -36,7 +36,7 @@ export default function SightingsMapPage() {
   const [radiusKm, setRadiusKm] = useState(0);
   const [typeFilter, setTypeFilter] = useState("all");
   const [selectedPin, setSelectedPin] = useState(null);
-  const [mapReady, setMapReady] = useState(false);
+  const [mapMode, setMapMode] = useState("loading");
 
   const mapContainerRef = useRef(null);
   const mapRef = useRef(null);
@@ -116,33 +116,60 @@ export default function SightingsMapPage() {
 
   useEffect(() => {
     let cancelled = false;
+    let settled = false;
+    const timeoutId = setTimeout(() => {
+      if (!cancelled && !settled) {
+        setMapMode("static");
+      }
+    }, 3500);
 
     async function initMap() {
       if (!mapContainerRef.current) return;
-      const maplibregl = (await import("maplibre-gl")).default;
-      if (cancelled || !mapContainerRef.current) return;
+      try {
+        const maplibregl = (await import("maplibre-gl")).default;
+        if (cancelled || !mapContainerRef.current) return;
 
-      maplibreglRef.current = maplibregl;
-      const map = new maplibregl.Map({
-        container: mapContainerRef.current,
-        style: createOsmRasterStyle("voyager"),
-        center: [CEBU_CITY_CENTER.longitude, CEBU_CITY_CENTER.latitude],
-        zoom: 12,
-      });
+        maplibreglRef.current = maplibregl;
+        const map = new maplibregl.Map({
+          container: mapContainerRef.current,
+          style: OPENFREEMAP_LIBERTY_STYLE,
+          center: [CEBU_CITY_CENTER.longitude, CEBU_CITY_CENTER.latitude],
+          zoom: 12,
+        });
 
-      map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+        map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 
-      map.on("load", () => {
-        if (!cancelled) setMapReady(true);
-      });
+        map.on("load", () => {
+          if (!cancelled) {
+            settled = true;
+            clearTimeout(timeoutId);
+            setMapMode("maplibre");
+          }
+        });
 
-      mapRef.current = map;
+        map.on("error", () => {
+          if (!cancelled && !settled) {
+            settled = true;
+            clearTimeout(timeoutId);
+            setMapMode("static");
+          }
+        });
+
+        mapRef.current = map;
+      } catch {
+        if (!cancelled) {
+          settled = true;
+          clearTimeout(timeoutId);
+          setMapMode("static");
+        }
+      }
     }
 
     initMap();
 
     return () => {
       cancelled = true;
+      clearTimeout(timeoutId);
       for (const m of markersRef.current) m.remove();
       markersRef.current = [];
       if (mapRef.current) {
@@ -154,19 +181,19 @@ export default function SightingsMapPage() {
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapReady) return;
+    if (!map || mapMode !== "maplibre") return;
     const zoom = radiusKm === 1 ? 14.5 : radiusKm === 3 ? 13.5 : radiusKm === 5 ? 12.8 : 12;
     map.flyTo({
       center: [centerCoords.longitude, centerCoords.latitude],
       zoom,
       duration: 750,
     });
-  }, [centerCoords, radiusKm, mapReady]);
+  }, [centerCoords, radiusKm, mapMode]);
 
   useEffect(() => {
     const map = mapRef.current;
     const maplibregl = maplibreglRef.current;
-    if (!map || !maplibregl || !mapReady) return;
+    if (!map || !maplibregl || mapMode !== "maplibre") return;
 
     for (const m of markersRef.current) m.remove();
     markersRef.current = [];
@@ -202,11 +229,11 @@ export default function SightingsMapPage() {
 
       markersRef.current.push(marker);
     }
-  }, [nearbyCases, activePin?.id, mapReady]);
+  }, [nearbyCases, activePin?.id, mapMode]);
 
   function handleSelectCard(c) {
     setSelectedPin(c);
-    if (mapRef.current) {
+    if (mapRef.current && mapMode === "maplibre") {
       mapRef.current.flyTo({ center: [c.longitude, c.latitude], zoom: 14.2, duration: 600 });
     }
   }
@@ -231,7 +258,7 @@ export default function SightingsMapPage() {
               Cebu City Sightings &amp; Verified Cases Map
             </h1>
             <p className="text-sm text-ink-500">
-              Interactive MapLibre map of verified missing person reports and sightings across Cebu City
+              Verified missing person reports and sightings across Cebu City
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -321,11 +348,43 @@ export default function SightingsMapPage() {
 
         <div className="grid lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 relative rounded-xl overflow-hidden border border-line bg-[#E4ECF5] h-[460px] shadow-xs">
-            <div ref={mapContainerRef} className="w-full h-full" />
+            <div
+              ref={mapContainerRef}
+              className={`w-full h-full ${mapMode === "static" ? "hidden" : ""}`}
+            />
 
-            {!mapReady && (
-              <div className="absolute inset-0 flex items-center justify-center bg-slate-100/80 text-xs font-semibold text-ink-500 pointer-events-none">
-                Loading MapLibre Cebu City map...
+            {mapMode !== "maplibre" && (
+              <div className="absolute inset-0">
+                <img
+                  src="/cebu-city-map.png"
+                  alt="Cebu City street map"
+                  className="w-full h-full object-cover select-none"
+                />
+                {nearbyCases.map((c) => {
+                  const pos = projectToCebuMap(c.latitude, c.longitude);
+                  const isSighting = c.type === "sighting";
+                  const isSelected = activePin?.id === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setSelectedPin(c)}
+                      style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
+                      className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 cursor-pointer transition-transform ${
+                        isSelected ? "scale-125" : "hover:scale-110"
+                      }`}
+                    >
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold text-white shadow-md flex items-center gap-1 whitespace-nowrap ${
+                          isSighting ? "bg-teal-600" : "bg-rose-600"
+                        }`}
+                      >
+                        <span>{isSighting ? "🟢" : "🔴"}</span>
+                        <span>{c.name.split(" ")[0]}</span>
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             )}
 
