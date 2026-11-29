@@ -122,17 +122,14 @@ export default function AdminUsersPage() {
         </div>
       )}
 
-      <div className="bg-white border border-slate-200/80 rounded-2xl p-3 mb-6 flex flex-wrap items-center gap-1.5 shadow-xs">
-        <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 px-2">
-          Storyboard View:
-        </span>
+      <div className="bg-white border border-slate-200/80 rounded-2xl p-2.5 mb-6 flex flex-wrap items-center gap-1.5 shadow-xs">
         {[
-          { id: "users", label: "1. User Management (Fig 28)" },
-          { id: "dashboard", label: "2. Command Dashboard (Fig 33.2)" },
-          { id: "approvals", label: "3. Approvals (Fig 33.3)" },
-          { id: "edit-account", label: "4. Edit / Suspend (Fig 33.6)" },
-          { id: "settings", label: "5. Analytics & Settings (Fig 33.5)" },
-          { id: "profile", label: "6. My Profile (Fig 33.4)" },
+          { id: "users", label: "User Management" },
+          { id: "dashboard", label: "Command Dashboard" },
+          { id: "approvals", label: "Approvals" },
+          { id: "edit-account", label: "Edit / Suspend" },
+          { id: "settings", label: "Analytics & Settings" },
+          { id: "profile", label: "My Profile" },
         ].map((item) => (
           <button
             key={item.id}

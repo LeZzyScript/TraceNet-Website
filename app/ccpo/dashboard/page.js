@@ -16,7 +16,7 @@ export default function CCPODashboardPage() {
     error,
     reports: liveReports,
     matchByReport,
-  } = useLiveCases(["ccpo_officer", "admin"]);
+  } = useLiveCases(["ccpo_admin", "ccpo_officer"]);
 
   const [coordination, setCoordination] = useState([]);
   const [showDispatchModal, setShowDispatchModal] = useState(false);

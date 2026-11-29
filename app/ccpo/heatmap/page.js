@@ -32,7 +32,7 @@ const hotspotsByPeriod = {
 
 export default function CCPOHeatmapPage() {
   const { live, loading, error, configured, authLoading, allReports, matches } =
-    useLiveCases(["ccpo_officer", "admin"]);
+    useLiveCases(["ccpo_admin", "ccpo_officer"]);
   const [period, setPeriod] = useState("month");
   const [showOsmTiles, setShowOsmTiles] = useState(false);
   const [selectedBarangay, setSelectedBarangay] = useState({

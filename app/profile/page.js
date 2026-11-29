@@ -70,7 +70,7 @@ export default function CitizenProfilePage() {
             My Profile &amp; Safety Center
           </h1>
           <p className="text-sm text-ink-500 mt-0.5">
-            Account settings, alert preferences, and Cebu City emergency hotlines (Manuscript Fig 22 &amp; Fig 3.2)
+            Account settings, alert preferences, and Cebu City emergency hotlines
           </p>
         </div>
 
@@ -189,7 +189,7 @@ export default function CitizenProfilePage() {
             </Card>
 
             <Card className="p-6 bg-slate-50/70">
-              <SectionLabel>Reporting Safety Tips (Fig 3.2)</SectionLabel>
+              <SectionLabel>Reporting Safety Tips</SectionLabel>
               <ul className="space-y-2 text-xs text-ink-700 list-disc pl-4 leading-relaxed">
                 {SAFETY_TIPS.map((tip) => (
                   <li key={tip}>{tip}</li>

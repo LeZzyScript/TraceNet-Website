@@ -370,11 +370,7 @@ export default function BarangayDashboardPage() {
         loginHref="/barangay/login"
       />
 
-      <div className="bg-white border border-slate-200/80 rounded-2xl p-3 mb-6 flex flex-wrap items-center justify-between gap-2 shadow-xs">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400 px-2">
-            Storyboard View:
-          </span>
+      <div className="bg-white border border-slate-200/80 rounded-2xl p-2.5 mb-6 flex flex-wrap items-center gap-1.5 shadow-xs">
           <button
             onClick={() => setActiveView("dashboard")}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-all ${
@@ -383,7 +379,7 @@ export default function BarangayDashboardPage() {
                 : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
             }`}
           >
-            1. Barangay Dashboard (Fig 27)
+            Dashboard
           </button>
           <button
             onClick={() => {
@@ -396,7 +392,7 @@ export default function BarangayDashboardPage() {
                 : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
             }`}
           >
-            2. Verify Report (Fig 30.3)
+            Verify Report
           </button>
           <button
             onClick={() => {
@@ -409,7 +405,7 @@ export default function BarangayDashboardPage() {
                 : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
             }`}
           >
-            3. Confirm AI Match (Fig 30.4)
+            Confirm AI Match
           </button>
           <button
             onClick={() => setActiveView("announcements")}
@@ -419,7 +415,7 @@ export default function BarangayDashboardPage() {
                 : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
             }`}
           >
-            4. Community Announcements (Fig 4.1)
+            Community Announcements
           </button>
           {isBarangayAdmin && (
             <button
@@ -430,10 +426,9 @@ export default function BarangayDashboardPage() {
                   : "bg-blue-50 text-[#1967D2] hover:bg-blue-100"
               }`}
             >
-              5. Staff Accounts (Admin)
+              Staff Accounts
             </button>
           )}
-        </div>
       </div>
 
       {activeView === "dashboard" && (
@@ -879,7 +874,7 @@ export default function BarangayDashboardPage() {
         <div className="grid lg:grid-cols-2 gap-6">
           <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs">
             <h2 className="font-head font-extrabold text-base text-[#0B2240] mb-1">
-              Publish Barangay Advisory (Fig 4.1)
+              Publish Barangay Advisory
             </h2>
             <p className="text-xs text-slate-500 mb-4">
               Broadcast missing-person alerts and community safety announcements to residents in Brgy. Labangon and neighboring Cebu City barangays.

@@ -8,10 +8,8 @@ import { friendlyAuthError, signInForPortal } from "@/lib/auth";
 
 export default function CCPOLoginPage() {
   const router = useRouter();
-  const [badgeEmail, setBadgeEmail] = useState(
-    isFirebaseConfigured ? "" : "PO2 dela Cruz — ccpo@cebu.gov.ph"
-  );
-  const [password, setPassword] = useState(isFirebaseConfigured ? "" : "••••••••••••");
+  const [badgeEmail, setBadgeEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -48,7 +46,7 @@ export default function CCPOLoginPage() {
               TraceNet CCPO Portal
             </h1>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              Cebu City Police Office — Command Access
+              Cebu City Police Office — Authorized Station Admins &amp; Officers Only
             </p>
           </div>
 
@@ -92,14 +90,9 @@ export default function CCPOLoginPage() {
               >
                 {submitting ? "Signing in…" : "Sign In to Command"}
               </button>
-              {isFirebaseConfigured && (
-                <Link
-                  href="/ccpo/dashboard"
-                  className="mt-3 block text-center text-[11px] font-semibold text-slate-400 hover:text-[#1967D2]"
-                >
-                  Continue in demo mode (sample data)
-                </Link>
-              )}
+              <p className="mt-3 text-center text-[11px] text-slate-400">
+                Need a station officer account? Contact your CCPO Station Admin.
+              </p>
             </div>
           </form>
 

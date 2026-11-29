@@ -347,7 +347,7 @@ function CaseStatusInner() {
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-xl max-w-md w-full p-6 border border-line shadow-xl">
             <h3 className="font-head font-extrabold text-base text-navy-900 mb-1">
-              Edit Report Details (Fig 3.1)
+              Edit Report Details
             </h3>
             <p className="text-xs text-ink-500 mb-4">
               Update last-seen location or clothing descriptors to refine the 80/20 AI search.
@@ -402,7 +402,7 @@ function CaseStatusInner() {
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-xl max-w-md w-full p-6 border border-line shadow-xl">
             <h3 className="font-head font-extrabold text-base text-navy-900 mb-1">
-              Withdraw / Cancel Report (Fig 3.1)
+              Withdraw / Cancel Report
             </h3>
             <p className="text-xs text-ink-500 mb-4">
               Select the reason for closing this report. Barangay officials and CCPO will be notified.

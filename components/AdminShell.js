@@ -235,7 +235,7 @@ export default function AdminShell({
             <Link
               href="/admin/login"
               className="text-xs font-semibold text-slate-600 hover:text-[#0B2240] bg-slate-100 hover:bg-slate-200/70 px-3 py-1.5 rounded-lg transition-colors"
-              title="Admin Login Screen (Fig 33.1)"
+              title="Admin Login"
             >
               🔑 Login Screen
             </Link>

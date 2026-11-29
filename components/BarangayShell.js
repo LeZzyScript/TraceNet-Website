@@ -268,7 +268,7 @@ export default function BarangayShell({
             <Link
               href="/barangay/login"
               className="text-xs font-semibold text-slate-600 hover:text-[#0B2240] bg-slate-100 hover:bg-slate-200/70 px-3 py-1.5 rounded-lg transition-colors"
-              title="Barangay Official Login (Fig 30.1)"
+              title="Barangay Official Login"
             >
               🔑 Login Screen
             </Link>

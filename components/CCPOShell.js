@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import { signOutUser } from "@/lib/auth";
 
-const nav = [
+const baseNav = [
   {
     href: "/ccpo/dashboard",
     label: "Dashboard",
@@ -20,7 +20,7 @@ const nav = [
   {
     href: "/ccpo/cases",
     label: "Cases",
-    badge: "48",
+    badge: null,
     icon: (
       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
@@ -40,24 +40,25 @@ const nav = [
   {
     href: "/match-alert",
     label: "Alerts",
-    badge: "11",
+    badge: null,
     icon: (
       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
       </svg>
     ),
   },
-  {
-    href: "/ccpo/cases?tab=reports",
-    label: "Reports",
-    badge: null,
-    icon: (
-      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-      </svg>
-    ),
-  },
 ];
+
+const stationStaffNavItem = {
+  href: "/ccpo/staff",
+  label: "Station Officers",
+  badge: "Admin",
+  icon: (
+    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+    </svg>
+  ),
+};
 
 export default function CCPOShell({
   children,
@@ -66,9 +67,15 @@ export default function CCPOShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, profile } = useAuth();
-  const officerName = user ? profile?.name || user.displayName || "CCPO Officer" : "PO2 dela Cruz";
-  const officerEmail = user ? user.email : "ccpo@cebu.gov.ph";
+  const { configured, loading: authLoading, user, profile, role } = useAuth();
+  const isCcpoAdmin = role === "ccpo_admin";
+  const isAuthorized = Boolean(
+    user && (role === "ccpo_admin" || role === "ccpo_officer")
+  );
+  const stationName = profile?.station || "CCPO Headquarters";
+  const nav = isCcpoAdmin ? [...baseNav, stationStaffNavItem] : baseNav;
+  const officerName = user ? profile?.name || user.displayName || "CCPO Officer" : "Not signed in";
+  const officerEmail = user ? user.email : "";
   const officerInitials = officerName
     .split(/\s+/)
     .filter(Boolean)
@@ -76,6 +83,31 @@ export default function CCPOShell({
     .map((p) => p[0].toUpperCase())
     .join("");
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+
+  if (configured && !authLoading && !isAuthorized) {
+    return (
+      <div className="min-h-screen bg-[#0E2646] flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 shadow-xl p-8 text-center space-y-4">
+          <div className="w-12 h-12 rounded-xl bg-rose-50 text-rose-600 mx-auto flex items-center justify-center text-xl">
+            🔒
+          </div>
+          <h1 className="text-lg font-extrabold text-[#0B2240]">
+            CCPO Portal Access Restricted
+          </h1>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            This command portal is restricted strictly to authorized{" "}
+            <strong>CCPO Station Admins</strong> and <strong>CCPO Police Officers</strong>.
+          </p>
+          <Link
+            href="/ccpo/login"
+            className="inline-block w-full py-3 rounded-xl bg-[#1967D2] hover:bg-[#1454B0] text-white font-bold text-xs transition-colors"
+          >
+            Go to CCPO Command Login
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   const SidebarContent = () => (
     <>
@@ -102,13 +134,18 @@ export default function CCPOShell({
         </button>
       </div>
 
-      <div className="px-4 pt-4 pb-2">
+      <div className="px-4 pt-4 pb-2 space-y-1.5">
         <div className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 flex items-center gap-2">
           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span className="text-[11px] font-semibold text-slate-300">
-            AI &amp; GIS Engine Active
+          <span className="text-[11px] font-semibold text-slate-300 truncate">
+            {stationName}
           </span>
         </div>
+        {user && (
+          <div className="px-3 py-1 rounded-lg bg-[#1967D2]/20 border border-[#1967D2]/40 text-[10px] font-bold text-[#93C5FD] uppercase tracking-wider text-center">
+            {isCcpoAdmin ? "CCPO Station Admin" : "CCPO Officer"}
+          </div>
+        )}
       </div>
 
       <nav className="flex-1 px-3 py-3 space-y-1">
@@ -239,7 +276,7 @@ export default function CCPOShell({
             <Link
               href="/ccpo/login"
               className="text-xs font-semibold text-slate-600 hover:text-[#0B2240] bg-slate-100 hover:bg-slate-200/70 px-3 py-1.5 rounded-lg transition-colors"
-              title="CCPO Login Screen (Fig 23)"
+              title="CCPO Login"
             >
               🔑 Login Screen
             </Link>

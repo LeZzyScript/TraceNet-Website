@@ -106,7 +106,7 @@ export default function ForgotPasswordPage() {
                 : "bg-white text-ink-500 border-line"
             }`}
           >
-            1. Forgot Password (Fig 13)
+            Request Reset Link
           </button>
           <button
             type="button"
@@ -117,7 +117,7 @@ export default function ForgotPasswordPage() {
                 : "bg-white text-ink-500 border-line"
             }`}
           >
-            2. Enter Reset Code (Fig 14)
+            Enter Reset Code
           </button>
         </div>
 
@@ -165,7 +165,7 @@ export default function ForgotPasswordPage() {
 
               <div>
                 <label className="block text-xs font-bold text-navy-900 mb-2 text-center">
-                  6-Digit Verification Code (Figure 14)
+                  6-Digit Verification Code
                 </label>
                 <div className="grid grid-cols-6 gap-2 max-w-xs mx-auto">
                   {code.map((digit, idx) => (

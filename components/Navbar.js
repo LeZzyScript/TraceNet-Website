@@ -7,11 +7,10 @@ import { usePathname } from "next/navigation";
 import Button from "@/components/ui/Button";
 
 const navItems = [
-  { href: "/dashboard", label: "Citizen App", badge: "Mobile UI" },
-  { href: "/barangay/dashboard", label: "Barangay Portal" },
-  { href: "/ccpo/dashboard", label: "CCPO Command" },
-  { href: "/ccpo/heatmap", label: "GIS Heatmap" },
-  { href: "/admin", label: "Admin Console" },
+  { href: "/report-found", label: "Report Found" },
+  { href: "/map", label: "Live Map" },
+  { href: "/barangay/login", label: "Barangay Portal" },
+  { href: "/ccpo/login", label: "CCPO Portal" },
 ];
 
 export default function Navbar() {
@@ -19,10 +18,10 @@ export default function Navbar() {
   const pathname = usePathname();
 
   return (
-    <header className="sticky top-0 z-50 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
-      <div className="container-page flex items-center justify-between h-16 md:h-[72px]">
-        <Link href="/" className="flex items-center gap-3 group">
-          <div className="relative w-9 h-9 rounded-xl overflow-hidden shadow-xs ring-1 ring-slate-900/10 group-hover:scale-105 transition-transform">
+    <header className="sticky top-0 z-50 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
+      <div className="container-page flex items-center justify-between gap-4 h-16 md:h-[72px]">
+        <Link href="/" className="flex items-center gap-2.5 group shrink-0">
+          <div className="relative w-9 h-9 rounded-xl overflow-hidden shadow-xs ring-1 ring-slate-900/10 group-hover:scale-105 transition-transform shrink-0">
             <Image
               src="/logo-icon.png"
               alt="TraceNet"
@@ -30,45 +29,40 @@ export default function Navbar() {
               className="object-cover"
             />
           </div>
-          <div>
+          <div className="whitespace-nowrap">
             <span className="font-head font-extrabold text-lg text-[#0B2240] tracking-tight block leading-none">
               TraceNet
             </span>
             <span className="text-[10px] font-semibold text-slate-400 tracking-wider uppercase block mt-0.5">
-              Cebu City AI Missing Persons
+              Cebu City Missing Persons
             </span>
           </div>
         </Link>
 
-        <nav className="hidden lg:flex items-center gap-1.5 bg-slate-100/80 p-1.5 rounded-xl border border-slate-200/60">
+        <nav className="hidden lg:flex items-center gap-1 bg-slate-100/80 p-1 rounded-xl border border-slate-200/60 shrink-0">
           {navItems.map((item) => {
             const isActive = pathname === item.href || pathname.startsWith(item.href + "/");
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all flex items-center gap-1.5 ${
                   isActive
                     ? "bg-[#0B2240] text-white shadow-xs"
                     : "text-slate-600 hover:text-[#0B2240] hover:bg-white/70"
                 }`}
               >
                 <span>{item.label}</span>
-                {item.badge && (
-                  <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-blue-100 text-[#1967D2] font-extrabold">
-                    {item.badge}
-                  </span>
-                )}
               </Link>
             );
           })}
         </nav>
 
-        <div className="hidden sm:flex items-center gap-2.5">
-          <Button href="/sign-in" variant="ghost" className="text-xs px-3.5 py-2">
+        <div className="hidden sm:flex items-center gap-2 shrink-0">
+          <Button href="/sign-in" variant="ghost" className="text-xs px-3.5 py-2 whitespace-nowrap">
             Sign in
           </Button>
-          <Button href="/report-missing" variant="primary" className="text-xs px-4 py-2">
+          <Button href="/report-missing" variant="primary" className="text-xs px-4 py-2 whitespace-nowrap">
             + Report Missing
           </Button>
         </div>

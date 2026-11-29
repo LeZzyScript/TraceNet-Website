@@ -26,7 +26,7 @@ export default function CCPOCasesPage() {
     user,
     reports: liveReports,
     matchByReport,
-  } = useLiveCases(["ccpo_officer", "admin"]);
+  } = useLiveCases(["ccpo_admin", "ccpo_officer"]);
 
   const [activeTab, setActiveTab] = useState("all");
   const [search, setSearch] = useState("");
@@ -317,7 +317,7 @@ export default function CCPOCasesPage() {
 
                 <div>
                   <label className="font-bold text-slate-700 block mb-1.5">
-                    Assigned Investigating Officer (Fig 5.1 / IT-P1)
+                    Assigned Investigating Officer
                   </label>
                   <select
                     value={editOfficer}
