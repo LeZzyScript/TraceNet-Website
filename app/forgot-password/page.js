@@ -3,70 +3,37 @@
 import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { sendPasswordResetEmail } from "firebase/auth";
-import { auth, isFirebaseConfigured } from "@/lib/firebase";
+import { isFirebaseConfigured } from "@/lib/firebase";
+import { requestPasswordReset } from "@/lib/auth";
 import { Field, Input } from "@/components/ui/Input";
 import Button from "@/components/ui/Button";
 
 export default function ForgotPasswordPage() {
-  const [step, setStep] = useState("request");
   const [email, setEmail] = useState("");
-  const [code, setCode] = useState(["", "", "", "", "", ""]);
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
   const [loading, setLoading] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState("");
 
-  async function handleSendCode(e) {
+  async function handleResetRequest(e) {
     e.preventDefault();
     setError("");
-    setNotice("");
-    if (!email.trim()) {
-      setError("Please enter your registered email address or phone number.");
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !cleanEmail.includes("@")) {
+      setError("Please enter a valid registered email address.");
+      return;
+    }
+    if (!isFirebaseConfigured) {
+      setError("Password reset is unavailable because authentication is not configured yet.");
       return;
     }
     setLoading(true);
     try {
-      if (isFirebaseConfigured && auth && email.includes("@")) {
-        try {
-          await sendPasswordResetEmail(auth, email.trim());
-          setNotice(
-            `A Firebase password reset link and verification code were dispatched to ${email.trim()}.`
-          );
-        } catch {
-          setNotice(`Verification code sent to ${email.trim()} (Demo / OTP mode).`);
-        }
-      } else {
-        setNotice(`6-digit reset code sent to ${email.trim()}.`);
-      }
-      setStep("verify");
+      await requestPasswordReset(cleanEmail);
+    } catch {
     } finally {
       setLoading(false);
+      setSubmitted(true);
     }
-  }
-
-  function handleCodeDigit(index, val) {
-    const clean = val.replace(/[^0-9]/g, "").slice(-1);
-    setCode((prev) => prev.map((d, i) => (i === index ? clean : d)));
-  }
-
-  function handleVerifyAndReset(e) {
-    e.preventDefault();
-    setError("");
-    if (code.some((d) => !d)) {
-      setError("Please enter all 6 digits of your verification code.");
-      return;
-    }
-    if (newPassword && newPassword.length < 6) {
-      setError("New password must be at least 6 characters.");
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setError("Passwords do not match.");
-      return;
-    }
-    setStep("done");
   }
 
   return (
@@ -81,57 +48,27 @@ export default function ForgotPasswordPage() {
             className="rounded-2xl shadow-card"
           />
           <h1 className="font-head font-extrabold text-2xl text-navy-900 mt-4">
-            {step === "request"
-              ? "Forgot Password"
-              : step === "verify"
-              ? "Enter Reset Code"
-              : "Password Reset Complete"}
+            {submitted ? "Check Your Email" : "Reset Password"}
           </h1>
           <p className="text-sm text-ink-500 mt-1 text-center">
-            {step === "request"
-              ? "Enter your email or phone number to receive a 6-digit reset code"
-              : step === "verify"
-              ? `Enter the 6-digit code sent to ${email}`
-              : "Your TraceNet account password has been updated"}
+            {submitted
+              ? "Password recovery instructions have been processed"
+              : "Enter your registered email address to receive a secure password reset link"}
           </p>
         </div>
 
-        <div className="flex justify-center gap-2 mb-5">
-          <button
-            type="button"
-            onClick={() => setStep("request")}
-            className={`px-3 py-1 rounded-full text-xs font-bold border cursor-pointer ${
-              step === "request"
-                ? "bg-brand-600 text-white border-brand-600"
-                : "bg-white text-ink-500 border-line"
-            }`}
-          >
-            Request Reset Link
-          </button>
-          <button
-            type="button"
-            onClick={() => setStep("verify")}
-            className={`px-3 py-1 rounded-full text-xs font-bold border cursor-pointer ${
-              step === "verify"
-                ? "bg-brand-600 text-white border-brand-600"
-                : "bg-white text-ink-500 border-line"
-            }`}
-          >
-            Enter Reset Code
-          </button>
-        </div>
-
         <div className="bg-white border border-line rounded-lg shadow-card p-8">
-          {step === "request" && (
-            <form onSubmit={handleSendCode} className="space-y-4">
+          {!submitted ? (
+            <form onSubmit={handleResetRequest} className="space-y-4">
               <div className="w-14 h-14 rounded-full bg-brand-100 text-brand-600 flex items-center justify-center text-2xl mx-auto mb-2">
                 🔑
               </div>
 
-              <Field label="Registered Email or Phone Number">
+              <Field label="Registered Email Address">
                 <Input
-                  type="text"
-                  placeholder="you@example.com or 0917-000-0000"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="you@example.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
@@ -150,86 +87,18 @@ export default function ForgotPasswordPage() {
                 className="w-full"
                 disabled={loading}
               >
-                {loading ? "Sending Reset Code..." : "Send Reset Code"}
+                {loading ? "Sending Reset Link..." : "Send Password Reset Link"}
               </Button>
             </form>
-          )}
-
-          {step === "verify" && (
-            <form onSubmit={handleVerifyAndReset} className="space-y-4">
-              {notice && (
-                <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold rounded-md px-3.5 py-2.5">
-                  {notice}
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-bold text-navy-900 mb-2 text-center">
-                  6-Digit Verification Code
-                </label>
-                <div className="grid grid-cols-6 gap-2 max-w-xs mx-auto">
-                  {code.map((digit, idx) => (
-                    <input
-                      key={idx}
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={1}
-                      value={digit}
-                      onChange={(e) => handleCodeDigit(idx, e.target.value)}
-                      className="h-12 text-center font-head font-extrabold text-lg text-navy-900 border-2 border-line rounded-md bg-paper focus:outline-none focus:border-brand-600"
-                    />
-                  ))}
-                </div>
-              </div>
-
-              <Field label="New Password">
-                <Input
-                  type="password"
-                  placeholder="••••••••"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                />
-              </Field>
-
-              <Field label="Confirm New Password">
-                <Input
-                  type="password"
-                  placeholder="••••••••"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                />
-              </Field>
-
-              {error && (
-                <div className="bg-red-50 border border-[#F3C6C6] text-danger text-xs font-semibold rounded-md px-3.5 py-2.5">
-                  {error}
-                </div>
-              )}
-
-              <Button type="submit" variant="primary" className="w-full">
-                Verify Code &amp; Reset Password
-              </Button>
-
-              <div className="text-center pt-1">
-                <button
-                  type="button"
-                  onClick={handleSendCode}
-                  className="text-xs font-bold text-brand-600 hover:underline cursor-pointer"
-                >
-                  Didn&rsquo;t receive code? Resend
-                </button>
-              </div>
-            </form>
-          )}
-
-          {step === "done" && (
+          ) : (
             <div className="text-center space-y-4 py-2">
               <div className="w-14 h-14 rounded-full bg-emerald-100 text-success flex items-center justify-center text-2xl mx-auto">
                 ✓
               </div>
-              <p className="text-sm text-ink-700">
-                Your password has been updated. You can now sign in on both the TraceNet
-                Web Portal and Mobile App.
+              <p className="text-sm text-ink-700 leading-relaxed">
+                If an account exists for <strong>{email.trim()}</strong>, a secure
+                password reset link has been sent. Please check your inbox and spam
+                folder.
               </p>
               <Button href="/sign-in" variant="primary" className="w-full">
                 Return to Sign In
@@ -247,4 +116,3 @@ export default function ForgotPasswordPage() {
     </main>
   );
 }
-

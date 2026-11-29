@@ -8,31 +8,53 @@ import { Field, Input, Select } from "@/components/ui/Input";
 import BarangaySelect from "@/components/ui/BarangaySelect";
 import Button from "@/components/ui/Button";
 import { isFirebaseConfigured } from "@/lib/firebase";
-import { friendlyAuthError, registerCitizen } from "@/lib/auth";
+import {
+  friendlyAuthError,
+  registerCitizen,
+  validateStrongPassword,
+} from "@/lib/auth";
 
 export default function SignUpPage() {
   const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [contactNumber, setContactNumber] = useState("");
+  const [barangay, setBarangay] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  async function handleCreateAccount() {
+  const passwordCheck = validateStrongPassword(password);
+
+  async function handleCreateAccount(e) {
+    e.preventDefault();
+    setError("");
+    if (!name.trim() || !email.trim() || !contactNumber.trim() || !password) {
+      setError("Please fill in all required fields.");
+      return;
+    }
+    if (!passwordCheck.valid) {
+      setError(
+        "Password must be at least 8 characters and include uppercase, lowercase, a number, and a special character."
+      );
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+
     if (isFirebaseConfigured) {
-      if (!name || !email || !contactNumber || !password) {
-        setError("Please fill in all fields.");
-        return;
-      }
-      if (password.length < 6) {
-        setError("Password must be at least 6 characters.");
-        return;
-      }
       setSubmitting(true);
-      setError("");
       try {
-        await registerCitizen({ name, email, contactNumber, password });
+        await registerCitizen({
+          name,
+          email,
+          contactNumber,
+          barangay,
+          password,
+        });
         router.push("/dashboard");
       } catch (err) {
         setError(friendlyAuthError(err));
@@ -42,8 +64,7 @@ export default function SignUpPage() {
       return;
     }
 
-    window.localStorage.setItem("tracenet_demo_account", "true");
-    router.push("/dashboard");
+    setError("Authentication service is not configured on this deployment yet.");
   }
 
   return (
@@ -57,10 +78,11 @@ export default function SignUpPage() {
           <p className="text-sm text-ink-500 mt-1">Report and track missing person cases</p>
         </div>
 
-        <form className="bg-white border border-line rounded-lg shadow-card p-8">
+        <form onSubmit={handleCreateAccount} className="bg-white border border-line rounded-lg shadow-card p-8">
           <Field label="Full name">
             <Input
-              placeholder="Juan dela Cruz"
+              placeholder="Enter your full name"
+              autoComplete="name"
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
@@ -68,7 +90,8 @@ export default function SignUpPage() {
           <Field label="Email address">
             <Input
               type="email"
-              placeholder="juan@example.com"
+              placeholder="you@example.com"
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
@@ -76,24 +99,54 @@ export default function SignUpPage() {
           <Field label="Contact number">
             <Input
               placeholder="09XX-XXX-XXXX"
+              autoComplete="tel"
               value={contactNumber}
               onChange={(e) => setContactNumber(e.target.value)}
             />
           </Field>
           <Field label="Barangay of residence">
-            <BarangaySelect />
+            <BarangaySelect onChange={setBarangay} />
           </Field>
           <Field label="Role">
-            <Select defaultValue="citizen">
+            <Select defaultValue="citizen" disabled>
               <option value="citizen">Citizen / Family member</option>
             </Select>
           </Field>
           <Field label="Password">
             <Input
               type="password"
-              placeholder="••••••••••"
+              placeholder="Minimum 8 chars with upper, lower, number, symbol"
+              autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+            />
+          </Field>
+          {password.length > 0 && (
+            <div className="grid grid-cols-2 gap-1 text-[11px] -mt-2 mb-3 px-1">
+              <span className={passwordCheck.checks.minLength ? "text-emerald-700 font-semibold" : "text-ink-400"}>
+                {passwordCheck.checks.minLength ? "✓" : "•"} 8+ characters
+              </span>
+              <span className={passwordCheck.checks.hasUpper ? "text-emerald-700 font-semibold" : "text-ink-400"}>
+                {passwordCheck.checks.hasUpper ? "✓" : "•"} Uppercase letter
+              </span>
+              <span className={passwordCheck.checks.hasLower ? "text-emerald-700 font-semibold" : "text-ink-400"}>
+                {passwordCheck.checks.hasLower ? "✓" : "•"} Lowercase letter
+              </span>
+              <span className={passwordCheck.checks.hasNumber ? "text-emerald-700 font-semibold" : "text-ink-400"}>
+                {passwordCheck.checks.hasNumber ? "✓" : "•"} Number
+              </span>
+              <span className={passwordCheck.checks.hasSymbol ? "text-emerald-700 font-semibold" : "text-ink-400"}>
+                {passwordCheck.checks.hasSymbol ? "✓" : "•"} Special symbol
+              </span>
+            </div>
+          )}
+          <Field label="Confirm password">
+            <Input
+              type="password"
+              placeholder="Re-enter your password"
+              autoComplete="new-password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
             />
           </Field>
 
@@ -104,8 +157,7 @@ export default function SignUpPage() {
           )}
 
           <Button
-            type="button"
-            onClick={handleCreateAccount}
+            type="submit"
             variant="primary"
             className="w-full mt-2"
             disabled={submitting}
@@ -114,9 +166,7 @@ export default function SignUpPage() {
           </Button>
 
           <p className="text-center text-xs text-ink-400 mt-5 leading-relaxed">
-            By creating an account, you agree to TraceNet&rsquo;s{" "}
-            <span className="link-inline">Terms &amp; Conditions</span> and{" "}
-            <span className="link-inline">Data Privacy Policy</span>.
+            A verification email will be sent after sign-up to protect your account.
           </p>
         </form>
 
@@ -125,7 +175,7 @@ export default function SignUpPage() {
           <Link href="/sign-in" className="link-inline">Sign in</Link>
         </p>
         <p className="text-center text-xs text-ink-400 mt-3">
-          <Link href="/dashboard" className="hover:text-ink-700">← Back to dashboard</Link>
+          <Link href="/" className="hover:text-ink-700">← Back to Home</Link>
         </p>
       </div>
     </main>

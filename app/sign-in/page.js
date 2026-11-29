@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
@@ -9,38 +9,90 @@ import Button from "@/components/ui/Button";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import { friendlyAuthError, signInCitizen } from "@/lib/auth";
 
+const LOGIN_GUARD_KEY = "tracenet_citizen_login_guard";
+const MAX_ATTEMPTS = 5;
+const LOCKOUT_MS = 60_000;
+
+function readLoginGuard() {
+  if (typeof window === "undefined") return { attempts: 0, lockedUntil: 0 };
+  try {
+    const parsed = JSON.parse(window.sessionStorage.getItem(LOGIN_GUARD_KEY) || "{}");
+    return {
+      attempts: Number(parsed.attempts || 0),
+      lockedUntil: Number(parsed.lockedUntil || 0),
+    };
+  } catch {
+    return { attempts: 0, lockedUntil: 0 };
+  }
+}
+
+function writeLoginGuard(state) {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(LOGIN_GUARD_KEY, JSON.stringify(state));
+  } catch {
+  }
+}
+
 export default function SignInPage() {
   const router = useRouter();
   const [error, setError] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [lockSeconds, setLockSeconds] = useState(0);
 
-  async function handleSignIn() {
-    if (isFirebaseConfigured) {
-      if (!email || !password) {
-        setError("Please enter your email and password.");
-        return;
-      }
-      setSubmitting(true);
-      setError("");
-      try {
-        await signInCitizen(email, password);
-        router.push("/dashboard");
-      } catch (err) {
-        setError(friendlyAuthError(err));
-      } finally {
-        setSubmitting(false);
-      }
+  useEffect(() => {
+    function syncLockout() {
+      const guard = readLoginGuard();
+      const remaining = Math.ceil((guard.lockedUntil - Date.now()) / 1000);
+      setLockSeconds(remaining > 0 ? remaining : 0);
+    }
+    syncLockout();
+    const timer = setInterval(syncLockout, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  async function handleSignIn(e) {
+    e.preventDefault();
+    setError("");
+
+    const guard = readLoginGuard();
+    if (guard.lockedUntil > Date.now()) {
+      const secs = Math.ceil((guard.lockedUntil - Date.now()) / 1000);
+      setLockSeconds(secs);
+      setError(`Too many failed sign-in attempts. Please wait ${secs}s before trying again.`);
       return;
     }
 
-    const hasAccount = window.localStorage.getItem("tracenet_demo_account") === "true";
-    if (hasAccount) {
-      setError("");
+    if (!email.trim() || !password) {
+      setError("Please enter your email and password.");
+      return;
+    }
+
+    if (!isFirebaseConfigured) {
+      setError("Authentication service is not configured on this deployment yet.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await signInCitizen(email, password);
+      writeLoginGuard({ attempts: 0, lockedUntil: 0 });
       router.push("/dashboard");
-    } else {
-      setError("No account found on this device yet. Please create an account first.");
+    } catch (err) {
+      const nextAttempts = guard.attempts + 1;
+      if (nextAttempts >= MAX_ATTEMPTS) {
+        const lockedUntil = Date.now() + LOCKOUT_MS;
+        writeLoginGuard({ attempts: 0, lockedUntil });
+        setLockSeconds(Math.ceil(LOCKOUT_MS / 1000));
+        setError("Too many failed sign-in attempts. Please wait 60 seconds before trying again.");
+      } else {
+        writeLoginGuard({ attempts: nextAttempts, lockedUntil: 0 });
+        setError(friendlyAuthError(err));
+      }
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -55,11 +107,12 @@ export default function SignInPage() {
           <p className="text-sm text-ink-500 mt-1">Sign in to TraceNet</p>
         </div>
 
-        <form className="bg-white border border-line rounded-lg shadow-card p-8">
-          <Field label="Email / phone number">
+        <form onSubmit={handleSignIn} className="bg-white border border-line rounded-lg shadow-card p-8">
+          <Field label="Email address">
             <Input
               type="email"
-              placeholder="juan@example.com"
+              autoComplete="email"
+              placeholder="you@example.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
@@ -67,6 +120,7 @@ export default function SignInPage() {
           <Field label="Password">
             <Input
               type="password"
+              autoComplete="current-password"
               placeholder="••••••••"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -85,13 +139,16 @@ export default function SignInPage() {
           )}
 
           <Button
-            type="button"
-            onClick={handleSignIn}
+            type="submit"
             variant="primary"
             className="w-full"
-            disabled={submitting}
+            disabled={submitting || lockSeconds > 0}
           >
-            {submitting ? "Signing in…" : "Sign in"}
+            {lockSeconds > 0
+              ? `Locked (${lockSeconds}s)`
+              : submitting
+              ? "Signing in…"
+              : "Sign in"}
           </Button>
         </form>
 
@@ -100,7 +157,7 @@ export default function SignInPage() {
           <Link href="/sign-up" className="link-inline">Create one</Link>
         </p>
         <p className="text-center text-xs text-ink-400 mt-3">
-          <Link href="/dashboard" className="hover:text-ink-700">← Back to dashboard</Link>
+          <Link href="/" className="hover:text-ink-700">← Back to Home</Link>
         </p>
       </div>
     </main>
