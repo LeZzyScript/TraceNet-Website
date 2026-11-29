@@ -177,24 +177,6 @@ export default function BarangayShell({
             </Link>
           );
         })}
-
-        <div className="pt-4 px-3 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#6A88AC]">
-          Switch Portal View
-        </div>
-        <Link
-          href="/ccpo/dashboard"
-          className="flex items-center justify-between px-3.5 py-2 rounded-xl text-xs font-medium text-[#94AFC9] hover:bg-white/8 hover:text-white transition-colors"
-        >
-          <span>🛡️ CCPO Command</span>
-          <span className="text-[10px] opacity-60">→</span>
-        </Link>
-        <Link
-          href="/admin"
-          className="flex items-center justify-between px-3.5 py-2 rounded-xl text-xs font-medium text-[#94AFC9] hover:bg-white/8 hover:text-white transition-colors"
-        >
-          <span>⚙️ Admin Console</span>
-          <span className="text-[10px] opacity-60">→</span>
-        </Link>
       </nav>
 
       <div className="p-4 border-t border-white/10 bg-[#081930]">
