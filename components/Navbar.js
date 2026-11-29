@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import Button from "@/components/ui/Button";
+import { useAuth } from "@/components/AuthProvider";
 
 const navItems = [
   { href: "/report-found", label: "Report Found" },
@@ -16,6 +17,8 @@ const navItems = [
 export default function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const pathname = usePathname();
+  const { user } = useAuth();
+  const isSignedIn = Boolean(user && !user.isAnonymous);
 
   return (
     <header className="sticky top-0 z-50 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
@@ -59,10 +62,20 @@ export default function Navbar() {
         </nav>
 
         <div className="hidden sm:flex items-center gap-2 shrink-0">
-          <Button href="/sign-in" variant="ghost" className="text-xs px-3.5 py-2 whitespace-nowrap">
-            Sign in
-          </Button>
-          <Button href="/report-missing" variant="primary" className="text-xs px-4 py-2 whitespace-nowrap">
+          {isSignedIn ? (
+            <Button href="/dashboard" variant="ghost" className="text-xs px-3.5 py-2 whitespace-nowrap">
+              My Dashboard
+            </Button>
+          ) : (
+            <Button href="/sign-in" variant="ghost" className="text-xs px-3.5 py-2 whitespace-nowrap">
+              Sign in
+            </Button>
+          )}
+          <Button
+            href={isSignedIn ? "/report-missing" : "/sign-in?next=%2Freport-missing"}
+            variant="primary"
+            className="text-xs px-4 py-2 whitespace-nowrap"
+          >
             + Report Missing
           </Button>
         </div>
@@ -112,14 +125,14 @@ export default function Navbar() {
           </div>
           <div className="pt-2 border-t border-slate-100 grid grid-cols-2 gap-2.5">
             <Link
-              href="/sign-in"
+              href={isSignedIn ? "/dashboard" : "/sign-in"}
               onClick={() => setMobileMenuOpen(false)}
               className="text-center py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50"
             >
-              Sign in
+              {isSignedIn ? "My Dashboard" : "Sign in"}
             </Link>
             <Link
-              href="/report-missing"
+              href={isSignedIn ? "/report-missing" : "/sign-in?next=%2Freport-missing"}
               onClick={() => setMobileMenuOpen(false)}
               className="text-center py-2.5 rounded-xl bg-[#1967D2] text-xs font-bold text-white shadow-xs"
             >

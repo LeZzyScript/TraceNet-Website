@@ -12,17 +12,22 @@ export function Field({ label, children }) {
 const fieldClasses =
   "w-full border-[1.6px] border-line bg-white rounded-sm px-3.5 py-3 text-sm text-ink-900 font-medium placeholder:text-ink-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-teal-500";
 
-export function Input(props) {
-  return <input className={fieldClasses} {...props} />;
+export function Input({ className = "", ...props }) {
+  return <input className={`${fieldClasses} ${className}`.trim()} {...props} />;
 }
 
-export function Textarea(props) {
-  return <textarea className={`${fieldClasses} h-24 resize-none`} {...props} />;
-}
-
-export function Select({ children, ...props }) {
+export function Textarea({ className = "", ...props }) {
   return (
-    <select className={fieldClasses} {...props}>
+    <textarea
+      className={`${fieldClasses} h-24 resize-none ${className}`.trim()}
+      {...props}
+    />
+  );
+}
+
+export function Select({ children, className = "", ...props }) {
+  return (
+    <select className={`${fieldClasses} ${className}`.trim()} {...props}>
       {children}
     </select>
   );
@@ -40,7 +45,11 @@ export function FileUpload({ label = "Upload photo", hint, onChange, fileName })
         type="file"
         accept="image/*"
         className="hidden"
-        onChange={(e) => onChange && onChange(e.target.files?.[0] || null)}
+        onChange={(e) => {
+          const file = e.target.files?.[0] || null;
+          if (onChange) onChange(file);
+          e.target.value = "";
+        }}
       />
     </label>
   );

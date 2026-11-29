@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import DashboardShell from "@/components/DashboardShell";
@@ -18,10 +18,12 @@ const BODY_BUILDS = ["Slim", "Average", "Athletic", "Heavy"];
 
 export default function ReportFoundPage() {
   const router = useRouter();
-  const { user, loading: authLoading } = useAuth();
+  const { user, profile, loading: authLoading } = useAuth();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [photoFiles, setPhotoFiles] = useState([]);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [prefilled, setPrefilled] = useState(false);
   const [formData, setFormData] = useState({
     firstName: "",
     middleName: "",
@@ -45,6 +47,19 @@ export default function ReportFoundPage() {
     reporterBarangay: "",
   });
 
+  const isGuest = !authLoading && (!user || user.isAnonymous);
+
+  useEffect(() => {
+    if (prefilled || isGuest || (!user && !profile)) return;
+    setFormData((prev) => ({
+      ...prev,
+      reporterName: prev.reporterName || profile?.name || user?.displayName || "",
+      contactNumber: prev.contactNumber || profile?.contactNumber || "",
+      reporterBarangay: prev.reporterBarangay || profile?.barangay || "",
+    }));
+    setPrefilled(true);
+  }, [user, profile, isGuest, prefilled]);
+
   function handleAddPhoto(file) {
     if (!file) return;
     setPhotoFiles((prev) => (prev.length >= 3 ? prev : [...prev, file]));
@@ -54,14 +69,19 @@ export default function ReportFoundPage() {
     setPhotoFiles((prev) => prev.filter((_, i) => i !== index));
   }
 
-  const isGuest = isFirebaseConfigured && !authLoading && (!user || user.isAnonymous);
+  function getFullName() {
+    return [formData.firstName, formData.middleName, formData.lastName]
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join(" ");
+  }
 
-  async function handleSubmit(e) {
+  function handleReviewSubmit(e) {
     e.preventDefault();
     setError("");
 
     if (!isFirebaseConfigured) {
-      router.push("/report-submitted");
+      setError("Sighting submission is unavailable until Firebase is configured on this deployment.");
       return;
     }
 
@@ -83,11 +103,7 @@ export default function ReportFoundPage() {
       }
     }
 
-    const fullName = [formData.firstName, formData.middleName, formData.lastName]
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .join(" ");
-
+    const fullName = getFullName();
     const check = validateReportEvidence({
       isSighting: true,
       name: fullName,
@@ -101,20 +117,19 @@ export default function ReportFoundPage() {
       return;
     }
 
+    setConfirmOpen(true);
+  }
+
+  async function handleConfirmSubmit() {
+    setError("");
     setSubmitting(true);
     try {
+      const fullName = getFullName();
       const photoUrls = [];
       if (photoFiles.length > 0 && isCloudinaryConfigured) {
         const results = await Promise.allSettled(photoFiles.map((f) => uploadPhoto(f)));
-        let failed = 0;
         for (const r of results) {
           if (r.status === "fulfilled" && r.value) photoUrls.push(r.value);
-          else failed += 1;
-        }
-        if (failed > 0) {
-          window.alert(
-            `${failed} of ${photoFiles.length} photo(s) failed to upload. Submitting with the rest.`
-          );
         }
       }
 
@@ -153,9 +168,10 @@ export default function ReportFoundPage() {
         },
         user
       );
-      router.push(`/report-submitted?id=${id}`);
+      setConfirmOpen(false);
+      router.push(`/report-submitted?id=${id}${isGuest ? "&guest=1" : ""}`);
     } catch (err) {
-      console.error(err);
+      setConfirmOpen(false);
       setError(
         err?.code === "permission-denied"
           ? "Guest submission was blocked by Firestore security rules. Please enable Anonymous Auth in Firebase Console or sign in to submit."
@@ -173,24 +189,25 @@ export default function ReportFoundPage() {
           Report a found person
         </h1>
         <p className="text-sm text-ink-500 mb-8">
-          Help reunite someone with their family. No live camera capture on
-          web — attach an existing photo instead.
+          Help reunite someone with their family. Attach clear photo(s) and pin the
+          current or sighted location for barangay verification.
         </p>
 
         {isGuest && (
           <div className="mb-6 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            <strong>Filing as a Guest Reporter:</strong> You can submit a sighting without an
-            account, but you must provide your <strong>name, contact number, and barangay</strong>{" "}
-            for Barangay/CCPO verification.{" "}
-            <Link href="/sign-in" className="font-bold underline">
+            <strong>Filing as a Guest Reporter:</strong> You can submit a found person
+            sighting without an account, but you must provide your{" "}
+            <strong>name, active contact number, and barangay</strong> for Barangay/CCPO
+            verification.{" "}
+            <Link href="/sign-in?next=%2Freport-found" className="font-bold underline">
               Sign in
             </Link>{" "}
-            to track and manage your reports.
+            to track your reports and receive match alerts.
           </div>
         )}
 
         <Card className="p-6">
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleReviewSubmit} className="space-y-4">
             <div>
               <FileUpload
                 label={`Upload photos (${photoFiles.length}/3)`}
@@ -209,7 +226,7 @@ export default function ReportFoundPage() {
                       <button
                         type="button"
                         onClick={() => handleRemovePhoto(idx)}
-                        className="text-ink-400 hover:text-red-600 font-bold"
+                        className="text-ink-400 hover:text-red-600 font-bold cursor-pointer"
                       >
                         ✕
                       </button>
@@ -219,7 +236,7 @@ export default function ReportFoundPage() {
               )}
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <Field label="Last name (if known)">
                 <Input
                   value={formData.lastName}
@@ -238,15 +255,17 @@ export default function ReportFoundPage() {
                 <Input
                   value={formData.middleName}
                   onChange={(e) => setFormData({ ...formData, middleName: e.target.value })}
-                  placeholder="Ex. Santos"
+                  placeholder="Optional"
                 />
               </Field>
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <Field label="Approximate age">
                 <Input
                   type="number"
+                  min="0"
+                  max="120"
                   value={formData.age}
                   onChange={(e) => setFormData({ ...formData, age: e.target.value })}
                   placeholder="Ex. 34"
@@ -259,11 +278,14 @@ export default function ReportFoundPage() {
                 >
                   <option value="Female">Female</option>
                   <option value="Male">Male</option>
+                  <option value="Other">Other</option>
                 </Select>
               </Field>
               <Field label="Height (cm)">
                 <Input
                   type="number"
+                  min="30"
+                  max="250"
                   value={formData.height}
                   onChange={(e) => setFormData({ ...formData, height: e.target.value })}
                   placeholder="Ex. 160"
@@ -281,10 +303,11 @@ export default function ReportFoundPage() {
                     onClick={() =>
                       setFormData((prev) => ({ ...prev, bodyBuild: prev.bodyBuild === b ? "" : b }))
                     }
-                    className={`px-3 py-1.5 rounded-full text-xs font-bold border transition ${formData.bodyBuild === b
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold border transition cursor-pointer ${
+                      formData.bodyBuild === b
                         ? "bg-brand-600 text-white border-brand-600"
                         : "bg-white text-ink-600 border-line hover:border-brand-600"
-                      }`}
+                    }`}
                   >
                     {b}
                   </button>
@@ -292,7 +315,7 @@ export default function ReportFoundPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field label="Hair description">
                 <Input
                   value={formData.hair}
@@ -311,7 +334,7 @@ export default function ReportFoundPage() {
               </Field>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field label="Date of sighting">
                 <Input
                   type="date"
@@ -340,7 +363,7 @@ export default function ReportFoundPage() {
             <LocationPinPicker
               latitude={formData.latitude}
               longitude={formData.longitude}
-              barangay={formData.barangay}
+              barangay={formData.barangay || "Central"}
               onSelectLocation={({ latitude, longitude, barangay, locationText }) =>
                 setFormData((prev) => ({
                   ...prev,
@@ -376,18 +399,18 @@ export default function ReportFoundPage() {
                   <Input
                     value={formData.reporterName}
                     onChange={(e) => setFormData({ ...formData, reporterName: e.target.value })}
-                    placeholder="Ex. Juan Dela Cruz"
+                    placeholder="Enter your full name"
                     required
                   />
                 </Field>
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <Field label="Active contact number">
                     <Input
                       value={formData.contactNumber}
                       onChange={(e) =>
                         setFormData({ ...formData, contactNumber: e.target.value })
                       }
-                      placeholder="Ex. 0917-123-4567"
+                      placeholder="09XX-XXX-XXXX"
                       required
                     />
                   </Field>
@@ -417,15 +440,81 @@ export default function ReportFoundPage() {
               className="w-full !mt-6"
               disabled={submitting}
             >
-              {submitting
-                ? "Submitting report..."
-                : isGuest
-                  ? "Submit Sighting as Guest"
-                  : "Submit report"}
+              {isGuest ? "Review & Submit as Guest" : "Review & Submit Sighting"}
             </Button>
           </form>
         </Card>
       </div>
+
+      {confirmOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-md w-full p-6 border border-line shadow-xl space-y-4">
+            <div>
+              <h3 className="font-head font-extrabold text-base text-navy-900">
+                Confirm Found Person Sighting Details
+              </h3>
+              <p className="text-xs text-ink-500 mt-0.5">
+                Please verify these details before sending the report for barangay verification.
+              </p>
+            </div>
+            <div className="rounded-lg border border-line bg-paper p-3.5 space-y-2 text-xs">
+              <div className="flex justify-between gap-2">
+                <span className="text-ink-400">Subject</span>
+                <span className="font-bold text-navy-900 text-right">
+                  {getFullName() || "Unidentified person"}
+                  {formData.age ? ` (~${formData.age})` : ""} · {formData.sex}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-ink-400">Photos Attached</span>
+                <span className="font-bold text-navy-900">{photoFiles.length} photo(s)</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-ink-400">Location Found</span>
+                <span className="font-bold text-navy-900 text-right">{formData.location}</span>
+              </div>
+              {formData.shelteredAt && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-ink-400">Sheltered At</span>
+                  <span className="font-bold text-navy-900 text-right">{formData.shelteredAt}</span>
+                </div>
+              )}
+              {formData.description && (
+                <div className="pt-1.5 border-t border-dashed border-line">
+                  <div className="text-ink-400 mb-0.5">Notes / Clothing</div>
+                  <div className="font-semibold text-navy-900">{formData.description}</div>
+                </div>
+              )}
+              {isGuest && (
+                <div className="flex justify-between gap-2 pt-1.5 border-t border-dashed border-line">
+                  <span className="text-ink-400">Guest Reporter</span>
+                  <span className="font-bold text-navy-900 text-right">
+                    {formData.reporterName} ({formData.contactNumber})
+                  </span>
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmOpen(false)}
+                disabled={submitting}
+                className="px-4 py-2 rounded-md border border-line text-xs font-bold text-ink-600 cursor-pointer"
+              >
+                Edit Form
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmSubmit}
+                disabled={submitting}
+                className="px-4 py-2 rounded-md bg-brand-600 text-white text-xs font-bold cursor-pointer"
+              >
+                {submitting ? "Submitting..." : "Confirm & Submit"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </DashboardShell>
   );
 }

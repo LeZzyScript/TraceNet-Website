@@ -5,6 +5,7 @@ const base =
 
 const variants = {
   primary: "bg-brand-600 text-white shadow-button hover:bg-brand-500",
+  secondary: "bg-slate-100 border border-line text-navy-900 hover:bg-slate-200/80",
   outline: "bg-white border-[1.6px] border-brand-600 text-brand-600 hover:bg-brand-100",
   ghost: "bg-transparent text-navy-900 hover:bg-black/5",
   onDark:

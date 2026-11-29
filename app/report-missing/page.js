@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import DashboardShell from "@/components/DashboardShell";
@@ -13,7 +13,6 @@ import { useAuth } from "@/components/AuthProvider";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import { submitWebReport } from "@/lib/liveData";
 import { isCloudinaryConfigured, uploadPhoto } from "@/lib/cloudinary";
-import { submitMissingReport } from "@/lib/db";
 import { validateReportEvidence } from "@/lib/aiMatcher";
 
 const BODY_BUILDS = ["Slim", "Average", "Athletic", "Heavy"];
@@ -38,16 +37,29 @@ const EMPTY_FORM = {
   reporterName: "",
   relationship: "",
   contactNumber: "",
-  barangay: "Labangon",
+  barangay: "",
 };
 
 export default function ReportMissingPage() {
   const router = useRouter();
-  const { user, loading: authLoading } = useAuth();
+  const { user, profile, loading: authLoading } = useAuth();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [photoFiles, setPhotoFiles] = useState([]);
   const [formData, setFormData] = useState(EMPTY_FORM);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [prefilled, setPrefilled] = useState(false);
+
+  useEffect(() => {
+    if (prefilled || (!user && !profile)) return;
+    setFormData((prev) => ({
+      ...prev,
+      reporterName: prev.reporterName || profile?.name || user?.displayName || "",
+      contactNumber: prev.contactNumber || profile?.contactNumber || "",
+      barangay: prev.barangay || profile?.barangay || "",
+    }));
+    setPrefilled(true);
+  }, [user, profile, prefilled]);
 
   function handleAddPhoto(file) {
     if (!file) return;
@@ -58,109 +70,102 @@ export default function ReportMissingPage() {
     setPhotoFiles((prev) => prev.filter((_, i) => i !== index));
   }
 
-  const needsSignIn = isFirebaseConfigured && !authLoading && !user;
+  const needsSignIn = !authLoading && (!user || user.isAnonymous);
 
-  async function handleSubmit(e) {
+  function getFullName() {
+    return [formData.firstName, formData.middleName, formData.lastName]
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join(" ");
+  }
+
+  function handleReviewSubmit(e) {
     e.preventDefault();
     setError("");
 
-    if (isFirebaseConfigured) {
-      if (!user) {
-        setError("Please sign in to submit a report.");
-        return;
-      }
-      const fullName = [formData.firstName, formData.middleName, formData.lastName]
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .join(" ");
-      const check = validateReportEvidence({
-        isSighting: false,
-        name: fullName,
-        location: formData.lastSeenLocation,
-        barangay: formData.barangay,
-        photo: photoFiles[0] || null,
-        description: formData.clothingDescription,
-      });
-      if (!check.valid) {
-        setError(check.errorMessage);
-        return;
-      }
-      setSubmitting(true);
-      try {
-        const photoUrls = [];
-        if (photoFiles.length > 0) {
-          if (!isCloudinaryConfigured) {
-            window.alert("Photo hosting is not configured; submitting without the photo.");
-          } else {
-            const results = await Promise.allSettled(photoFiles.map((f) => uploadPhoto(f)));
-            let failed = 0;
-            for (const r of results) {
-              if (r.status === "fulfilled" && r.value) photoUrls.push(r.value);
-              else failed += 1;
-            }
-            if (failed > 0) {
-              window.alert(
-                `${failed} of ${photoFiles.length} photo(s) failed to upload. Submitting with the rest.`
-              );
-            }
-          }
-        }
-        const { id } = await submitWebReport(
-          {
-            type: "missing",
-            name: fullName,
-            firstName: formData.firstName.trim(),
-            middleName: formData.middleName.trim(),
-            lastName: formData.lastName.trim(),
-            age: formData.age,
-            sex: formData.gender,
-            height: formData.height,
-            bodyBuild: formData.bodyBuild,
-            hair: formData.hair.trim(),
-            distinguishingMarks: formData.distinguishingMarks.trim(),
-            location: formData.lastSeenLocation,
-            latitude: formData.latitude,
-            longitude: formData.longitude,
-            description: formData.clothingDescription,
-            photoUrl: photoUrls[0] || null,
-            photoUrls,
-            reporterName: formData.reporterName,
-            contactNumber: formData.contactNumber,
-            relationship: formData.relationship,
-            eventDate: formData.dateMissing || null,
-            eventTime: formData.timeMissing || null,
-            dateMissing: formData.dateMissing,
-            timeMissing: formData.timeMissing,
-            circumstances: formData.circumstances,
-            barangay: formData.barangay,
-          },
-          user
-        );
-        router.push(`/report-submitted?id=${id}`);
-      } catch (err) {
-        console.error(err);
-        setError(
-          err?.code === "permission-denied"
-            ? "Submission was blocked by the database rules. Please contact support."
-            : "Could not submit your report. Please check your connection and try again."
-        );
-      } finally {
-        setSubmitting(false);
-      }
+    if (!isFirebaseConfigured) {
+      setError("Report submission is unavailable until Firebase is configured on this deployment.");
+      return;
+    }
+    if (!user || user.isAnonymous) {
+      setError("Please sign in with a citizen account to submit a missing person report.");
+      return;
+    }
+    if (!formData.barangay.trim()) {
+      setError("Please select the barangay of jurisdiction so officials can verify this report.");
       return;
     }
 
+    const fullName = getFullName();
+    const check = validateReportEvidence({
+      isSighting: false,
+      name: fullName,
+      location: formData.lastSeenLocation,
+      barangay: formData.barangay,
+      photo: photoFiles[0] || null,
+      description: formData.clothingDescription,
+    });
+    if (!check.valid) {
+      setError(check.errorMessage);
+      return;
+    }
+
+    setConfirmOpen(true);
+  }
+
+  async function handleConfirmSubmit() {
+    setError("");
     setSubmitting(true);
     try {
-      const res = await submitMissingReport(formData);
-      if (res.success) {
-        router.push("/report-submitted");
-      } else {
-        alert("Submission failed: " + res.error);
+      const fullName = getFullName();
+      const photoUrls = [];
+      if (photoFiles.length > 0 && isCloudinaryConfigured) {
+        const results = await Promise.allSettled(photoFiles.map((f) => uploadPhoto(f)));
+        for (const r of results) {
+          if (r.status === "fulfilled" && r.value) photoUrls.push(r.value);
+        }
       }
+
+      const { id } = await submitWebReport(
+        {
+          type: "missing",
+          name: fullName,
+          firstName: formData.firstName.trim(),
+          middleName: formData.middleName.trim(),
+          lastName: formData.lastName.trim(),
+          age: formData.age,
+          sex: formData.gender,
+          height: formData.height,
+          bodyBuild: formData.bodyBuild,
+          hair: formData.hair.trim(),
+          distinguishingMarks: formData.distinguishingMarks.trim(),
+          location: formData.lastSeenLocation.trim(),
+          latitude: formData.latitude,
+          longitude: formData.longitude,
+          description: formData.clothingDescription.trim(),
+          photoUrl: photoUrls[0] || null,
+          photoUrls,
+          reporterName: formData.reporterName.trim(),
+          contactNumber: formData.contactNumber.trim(),
+          relationship: formData.relationship.trim(),
+          eventDate: formData.dateMissing || null,
+          eventTime: formData.timeMissing || null,
+          dateMissing: formData.dateMissing,
+          timeMissing: formData.timeMissing,
+          circumstances: formData.circumstances.trim(),
+          barangay: formData.barangay.trim(),
+        },
+        user
+      );
+      setConfirmOpen(false);
+      router.push(`/report-submitted?id=${id}`);
     } catch (err) {
-      console.error(err);
-      router.push("/report-submitted");
+      setConfirmOpen(false);
+      setError(
+        err?.code === "permission-denied"
+          ? "Submission was blocked by the database rules. Please contact support."
+          : "Could not submit your report. Please check your connection and try again."
+      );
     } finally {
       setSubmitting(false);
     }
@@ -173,24 +178,25 @@ export default function ReportMissingPage() {
           Report a missing person
         </h1>
         <p className="text-sm text-ink-500 mb-8">
-          Fill in as much detail as you can — barangay verification and AI
-          matching happen automatically once you submit.
+          Fill in as much detail as you can — once submitted, your barangay verifies
+          the report before AI matching and CCPO coordination begin.
         </p>
 
-        <form onSubmit={handleSubmit} className="space-y-8">
+        <form onSubmit={handleReviewSubmit} className="space-y-8">
           {needsSignIn && (
             <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-              You need to be signed in to file a report.{" "}
-              <Link href="/sign-in" className="font-bold underline">
+              You need to be signed in to file a missing person report.{" "}
+              <Link href="/sign-in?next=%2Freport-missing" className="font-bold underline">
                 Sign in
               </Link>{" "}
               or{" "}
               <Link href="/sign-up" className="font-bold underline">
                 create an account
-              </Link>{" "}
-              (the same account works in the TraceNet mobile app).
+              </Link>
+              .
             </div>
           )}
+
           <Card className="p-6">
             <SectionLabel>Person details (Step 1 of 3)</SectionLabel>
             <div className="mb-4">
@@ -198,7 +204,7 @@ export default function ReportMissingPage() {
                 label={`Upload recent photo(s) (${photoFiles.length}/3)`}
                 fileName={photoFiles.length > 0 ? `${photoFiles.length} photo(s) attached` : undefined}
                 onChange={handleAddPhoto}
-                hint="Add 2–3 clear photos for AI facial matching · JPG or PNG"
+                hint="Add 1–3 clear front-facing photos for AI facial matching · JPG or PNG"
               />
               {photoFiles.length > 0 && (
                 <div className="flex flex-wrap gap-2 mt-2">
@@ -211,7 +217,7 @@ export default function ReportMissingPage() {
                       <button
                         type="button"
                         onClick={() => handleRemovePhoto(idx)}
-                        className="text-ink-400 hover:text-red-600 font-bold"
+                        className="text-ink-400 hover:text-red-600 font-bold cursor-pointer"
                       >
                         ✕
                       </button>
@@ -221,12 +227,12 @@ export default function ReportMissingPage() {
               )}
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <Field label="Last name">
                 <Input
                   value={formData.lastName}
                   onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
-                  placeholder="Ex. Dela Cruz"
+                  placeholder="Ex. Santos"
                   required
                 />
               </Field>
@@ -234,7 +240,7 @@ export default function ReportMissingPage() {
                 <Input
                   value={formData.firstName}
                   onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
-                  placeholder="Ex. Juan"
+                  placeholder="Ex. Maria"
                   required
                 />
               </Field>
@@ -242,15 +248,17 @@ export default function ReportMissingPage() {
                 <Input
                   value={formData.middleName}
                   onChange={(e) => setFormData({ ...formData, middleName: e.target.value })}
-                  placeholder="Ex. Santos"
+                  placeholder="Ex. Reyes"
                 />
               </Field>
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <Field label="Age">
                 <Input
                   type="number"
+                  min="0"
+                  max="120"
                   value={formData.age}
                   onChange={(e) => setFormData({ ...formData, age: e.target.value })}
                   placeholder="Ex. 24"
@@ -270,6 +278,8 @@ export default function ReportMissingPage() {
               <Field label="Height (cm)">
                 <Input
                   type="number"
+                  min="30"
+                  max="250"
                   value={formData.height}
                   onChange={(e) => setFormData({ ...formData, height: e.target.value })}
                   placeholder="Ex. 165"
@@ -287,7 +297,7 @@ export default function ReportMissingPage() {
                     onClick={() =>
                       setFormData((prev) => ({ ...prev, bodyBuild: prev.bodyBuild === b ? "" : b }))
                     }
-                    className={`px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold border transition cursor-pointer ${
                       formData.bodyBuild === b
                         ? "bg-brand-600 text-white border-brand-600"
                         : "bg-white text-ink-600 border-line hover:border-brand-600"
@@ -299,7 +309,7 @@ export default function ReportMissingPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field label="Hair description">
                 <Input
                   value={formData.hair}
@@ -322,7 +332,7 @@ export default function ReportMissingPage() {
               <Input
                 value={formData.lastSeenLocation}
                 onChange={(e) => setFormData({ ...formData, lastSeenLocation: e.target.value })}
-                placeholder="Ex. Brgy. Labangon, Cebu City"
+                placeholder="Ex. Near Colon Street, Cebu City"
                 required
               />
             </Field>
@@ -331,7 +341,7 @@ export default function ReportMissingPage() {
               <LocationPinPicker
                 latitude={formData.latitude}
                 longitude={formData.longitude}
-                barangay={formData.barangay}
+                barangay={formData.barangay || "Central"}
                 onSelectLocation={({ latitude, longitude, barangay, locationText }) =>
                   setFormData((prev) => ({
                     ...prev,
@@ -344,7 +354,7 @@ export default function ReportMissingPage() {
               />
             </div>
 
-            <Field label="Clothing description">
+            <Field label="Clothing & physical description">
               <Textarea
                 value={formData.clothingDescription}
                 onChange={(e) => setFormData({ ...formData, clothingDescription: e.target.value })}
@@ -356,7 +366,7 @@ export default function ReportMissingPage() {
 
           <Card className="p-6">
             <SectionLabel>Last seen details (Step 2 of 3)</SectionLabel>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field label="Date last seen">
                 <Input
                   type="date"
@@ -389,14 +399,16 @@ export default function ReportMissingPage() {
               <Input
                 value={formData.reporterName}
                 onChange={(e) => setFormData({ ...formData, reporterName: e.target.value })}
+                placeholder="Enter your full name"
                 required
               />
             </Field>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field label="Relationship to missing person">
                 <Input
                   value={formData.relationship}
                   onChange={(e) => setFormData({ ...formData, relationship: e.target.value })}
+                  placeholder="Ex. Mother, Sibling, Guardian"
                   required
                 />
               </Field>
@@ -404,12 +416,14 @@ export default function ReportMissingPage() {
                 <Input
                   value={formData.contactNumber}
                   onChange={(e) => setFormData({ ...formData, contactNumber: e.target.value })}
+                  placeholder="09XX-XXX-XXXX"
                   required
                 />
               </Field>
             </div>
             <Field label="Barangay of jurisdiction">
               <BarangaySelect
+                key={profile?.barangay || "missing-brgy"}
                 defaultValue={formData.barangay}
                 onChange={(value) => setFormData((f) => ({ ...f, barangay: value }))}
               />
@@ -428,10 +442,81 @@ export default function ReportMissingPage() {
             className="w-full py-3.5 text-base shadow-button"
             disabled={submitting || needsSignIn}
           >
-            {submitting ? "Submitting to Barangay..." : "Submit Report for Verification"}
+            Review &amp; Confirm Report
           </Button>
         </form>
       </div>
+
+      {confirmOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-md w-full p-6 border border-line shadow-xl space-y-4">
+            <div>
+              <h3 className="font-head font-extrabold text-base text-navy-900">
+                Confirm Missing Person Report Details
+              </h3>
+              <p className="text-xs text-ink-500 mt-0.5">
+                Verify all details below before submitting to Barangay {formData.barangay} for
+                verification.
+              </p>
+            </div>
+            <div className="rounded-lg border border-line bg-paper p-3.5 space-y-2 text-xs">
+              <div className="flex justify-between gap-2">
+                <span className="text-ink-400">Missing Person</span>
+                <span className="font-bold text-navy-900 text-right">
+                  {getFullName()} ({formData.age} · {formData.gender})
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-ink-400">Photos Attached</span>
+                <span className="font-bold text-navy-900">{photoFiles.length} photo(s)</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-ink-400">Last Known Location</span>
+                <span className="font-bold text-navy-900 text-right">{formData.lastSeenLocation}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-ink-400">Barangay</span>
+                <span className="font-bold text-navy-900">Brgy. {formData.barangay}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-ink-400">Date Last Seen</span>
+                <span className="font-bold text-navy-900">
+                  {formData.dateMissing}
+                  {formData.timeMissing ? ` · ${formData.timeMissing}` : ""}
+                </span>
+              </div>
+              <div className="pt-1.5 border-t border-dashed border-line">
+                <div className="text-ink-400 mb-0.5">Description</div>
+                <div className="font-semibold text-navy-900">{formData.clothingDescription}</div>
+              </div>
+              <div className="flex justify-between gap-2 pt-1.5 border-t border-dashed border-line">
+                <span className="text-ink-400">Reporter</span>
+                <span className="font-bold text-navy-900 text-right">
+                  {formData.reporterName} ({formData.contactNumber})
+                </span>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmOpen(false)}
+                disabled={submitting}
+                className="px-4 py-2 rounded-md border border-line text-xs font-bold text-ink-600 cursor-pointer"
+              >
+                Edit Form
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmSubmit}
+                disabled={submitting}
+                className="px-4 py-2 rounded-md bg-brand-600 text-white text-xs font-bold cursor-pointer"
+              >
+                {submitting ? "Submitting..." : "Confirm & Submit"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </DashboardShell>
   );
 }

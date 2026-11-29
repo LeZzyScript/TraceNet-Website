@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
 import { Field, Input } from "@/components/ui/Input";
@@ -34,8 +34,18 @@ function writeLoginGuard(state) {
   }
 }
 
-export default function SignInPage() {
+function safeNextPath(raw) {
+  if (!raw || typeof raw !== "string") return "/dashboard";
+  if (!raw.startsWith("/") || raw.startsWith("//")) return "/dashboard";
+  return raw;
+}
+
+function SignInInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const nextRaw = searchParams.get("next");
+  const nextDest = safeNextPath(nextRaw);
+
   const [error, setError] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -79,7 +89,7 @@ export default function SignInPage() {
     try {
       await signInCitizen(email, password);
       writeLoginGuard({ attempts: 0, lockedUntil: 0 });
-      router.push("/dashboard");
+      router.push(nextDest);
     } catch (err) {
       const nextAttempts = guard.attempts + 1;
       if (nextAttempts >= MAX_ATTEMPTS) {
@@ -106,6 +116,12 @@ export default function SignInPage() {
           </h1>
           <p className="text-sm text-ink-500 mt-1">Sign in to TraceNet</p>
         </div>
+
+        {nextRaw && (
+          <div className="mb-4 rounded-md border border-brand-200 bg-brand-50 px-4 py-3 text-xs font-semibold text-navy-900 text-center">
+            Please sign in with your citizen account to continue.
+          </div>
+        )}
 
         <form onSubmit={handleSignIn} className="bg-white border border-line rounded-lg shadow-card p-8">
           <Field label="Email address">
@@ -157,9 +173,22 @@ export default function SignInPage() {
           <Link href="/sign-up" className="link-inline">Create one</Link>
         </p>
         <p className="text-center text-xs text-ink-400 mt-3">
+          <Link href="/report-found" className="hover:text-ink-700">
+            Reporting a found person sighting without an account? Continue as Guest →
+          </Link>
+        </p>
+        <p className="text-center text-xs text-ink-400 mt-2">
           <Link href="/" className="hover:text-ink-700">← Back to Home</Link>
         </p>
       </div>
     </main>
+  );
+}
+
+export default function SignInPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen flex items-center justify-center bg-paper text-sm text-ink-500">Loading...</div>}>
+      <SignInInner />
+    </Suspense>
   );
 }

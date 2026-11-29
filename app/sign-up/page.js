@@ -22,6 +22,7 @@ export default function SignUpPage() {
   const [barangay, setBarangay] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [privacyConsent, setPrivacyConsent] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -42,6 +43,10 @@ export default function SignUpPage() {
     }
     if (password !== confirmPassword) {
       setError("Passwords do not match.");
+      return;
+    }
+    if (!privacyConsent) {
+      setError("Please agree to the Data Privacy Act (RA 10173) consent notice to continue.");
       return;
     }
 
@@ -149,6 +154,20 @@ export default function SignUpPage() {
               onChange={(e) => setConfirmPassword(e.target.value)}
             />
           </Field>
+
+          <label className="flex items-start gap-2.5 mb-4 text-xs text-ink-600 cursor-pointer leading-relaxed">
+            <input
+              type="checkbox"
+              checked={privacyConsent}
+              onChange={(e) => setPrivacyConsent(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-line text-brand-600 shrink-0"
+            />
+            <span>
+              I consent to the processing of my account and report information strictly
+              for missing-person identification and coordination under the{" "}
+              <strong>Data Privacy Act of 2012 (RA 10173)</strong>.
+            </span>
+          </label>
 
           {error && (
             <div className="bg-red-50 border border-[#F3C6C6] text-danger text-xs font-semibold rounded-md px-3.5 py-2.5 mb-2">

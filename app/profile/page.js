@@ -60,6 +60,7 @@ export default function CitizenProfilePage() {
     smsFallback: false,
   });
   const [saving, setSaving] = useState(false);
+  const [confirmProfileOpen, setConfirmProfileOpen] = useState(false);
   const [savedToast, setSavedToast] = useState("");
   const [profileError, setProfileError] = useState("");
 
@@ -94,8 +95,19 @@ export default function CitizenProfilePage() {
 
   const passwordCheck = validateStrongPassword(newPassword);
 
-  async function handleSave(e) {
+  function handleSave(e) {
     e.preventDefault();
+    if (!isSignedIn || !user?.uid) return;
+    setProfileError("");
+    setSavedToast("");
+    if (!name.trim()) {
+      setProfileError("Please enter your full name.");
+      return;
+    }
+    setConfirmProfileOpen(true);
+  }
+
+  async function handleConfirmProfileSave() {
     if (!isSignedIn || !user?.uid) return;
     setProfileError("");
     setSavedToast("");
@@ -107,9 +119,11 @@ export default function CitizenProfilePage() {
         barangay,
         prefs,
       });
+      setConfirmProfileOpen(false);
       setSavedToast("Profile details and notification preferences saved.");
       setTimeout(() => setSavedToast(""), 4000);
     } catch (err) {
+      setConfirmProfileOpen(false);
       setProfileError(friendlyAuthError(err));
     } finally {
       setSaving(false);
@@ -484,6 +498,55 @@ export default function CitizenProfilePage() {
           </div>
         </Card>
       </div>
+
+      {confirmProfileOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-md w-full p-6 border border-line shadow-xl space-y-4">
+            <div>
+              <h3 className="font-head font-extrabold text-base text-navy-900">
+                Confirm Profile Changes
+              </h3>
+              <p className="text-xs text-ink-500 mt-0.5">
+                Please confirm your updated contact details before saving.
+              </p>
+            </div>
+            <div className="rounded-lg border border-line bg-paper p-3.5 space-y-2 text-xs">
+              <div className="flex justify-between gap-2">
+                <span className="text-ink-400">Full Name</span>
+                <span className="font-bold text-navy-900">{name.trim()}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-ink-400">Contact Number</span>
+                <span className="font-bold text-navy-900">{contactNumber.trim() || "Not set"}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-ink-400">Home Barangay</span>
+                <span className="font-bold text-navy-900">
+                  {barangay.trim() ? `Brgy. ${barangay.trim()}` : "Not set"}
+                </span>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmProfileOpen(false)}
+                disabled={saving}
+                className="px-4 py-2 rounded-md border border-line text-xs font-bold text-ink-600 cursor-pointer"
+              >
+                Edit Again
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmProfileSave}
+                disabled={saving}
+                className="px-4 py-2 rounded-md bg-brand-600 text-white text-xs font-bold cursor-pointer"
+              >
+                {saving ? "Saving..." : "Confirm & Save"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </DashboardShell>
   );
 }

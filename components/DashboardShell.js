@@ -8,37 +8,38 @@ import { useAuth } from "@/components/AuthProvider";
 import { signOutUser } from "@/lib/auth";
 
 const nav = [
-  { href: "/dashboard", label: "Dashboard", icon: "⌂" },
-  { href: "/cases", label: "My Cases", icon: "🗂" },
-  { href: "/map", label: "Sightings Map", icon: "🗺️" },
-  { href: "/alerts", label: "Alerts", icon: "🔔" },
-  { href: "/profile", label: "Profile", icon: "👤" },
+  { href: "/dashboard", label: "Dashboard", icon: "⌂", requiresAuth: true },
+  { href: "/cases", label: "My Cases", icon: "🗂", requiresAuth: true },
+  { href: "/map", label: "Sightings Map", icon: "🗺️", requiresAuth: false },
+  { href: "/alerts", label: "Alerts", icon: "🔔", requiresAuth: true },
+  { href: "/profile", label: "Profile", icon: "👤", requiresAuth: false },
 ];
 
 const PROTECTED_CITIZEN_PATHS = [
   "/dashboard",
   "/cases",
   "/alerts",
-  "/profile",
   "/report-missing",
+  "/match-alert",
 ];
 
 export default function DashboardShell({ children }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, profile, loading: authLoading, configured } = useAuth();
+  const { user, profile, loading: authLoading } = useAuth();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const isSignedIn = Boolean(user && !user.isAnonymous);
   const isProtectedPath = PROTECTED_CITIZEN_PATHS.includes(pathname);
 
   useEffect(() => {
-    if (configured && !authLoading && isProtectedPath && !isSignedIn) {
-      router.replace("/sign-in");
+    if (!authLoading && isProtectedPath && !isSignedIn) {
+      const next = encodeURIComponent(pathname || "/dashboard");
+      router.replace(`/sign-in?next=${next}`);
     }
-  }, [configured, authLoading, isProtectedPath, isSignedIn, router]);
+  }, [authLoading, isProtectedPath, isSignedIn, pathname, router]);
 
-  if (configured && isProtectedPath && (authLoading || !isSignedIn)) {
+  if (isProtectedPath && (authLoading || !isSignedIn)) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-paper px-6">
         <div className="text-center space-y-2">
@@ -52,6 +53,7 @@ export default function DashboardShell({ children }) {
       </div>
     );
   }
+
   const displayName = isSignedIn
     ? profile?.name || user?.displayName || user?.email || "Citizen"
     : "Guest";
@@ -70,34 +72,63 @@ export default function DashboardShell({ children }) {
     if (typeof window !== "undefined") {
       window.localStorage.removeItem("tracenet_demo_account");
     }
-    router.push("/");
+    router.push("/sign-in");
   }
 
   return (
     <div className="min-h-screen flex bg-paper pb-16 md:pb-0">
       <aside className="hidden md:flex w-64 flex-col bg-navy-950 text-white/80 shrink-0">
-        <div className="flex items-center gap-2.5 px-6 h-[72px] border-b border-white/10">
+        <Link href="/" className="flex items-center gap-2.5 px-6 h-[72px] border-b border-white/10">
           <Image src="/logo-icon.png" alt="TraceNet" width={30} height={30} className="rounded-[8px]" />
           <span className="font-head font-extrabold text-white text-base">TraceNet</span>
-        </div>
+        </Link>
         <nav className="flex-1 px-4 py-6 space-y-1">
           {nav.map((item) => {
             const active = pathname === item.href;
+            const locked = item.requiresAuth && !isSignedIn;
             return (
               <Link
                 key={item.href}
-                href={item.href}
-                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-md text-sm font-semibold transition-colors ${
+                href={locked ? `/sign-in?next=${encodeURIComponent(item.href)}` : item.href}
+                className={`flex items-center justify-between px-3.5 py-2.5 rounded-md text-sm font-semibold transition-colors ${
                   active
                     ? "bg-brand-600 text-white"
+                    : locked
+                    ? "hover:bg-white/5 text-white/45"
                     : "hover:bg-white/5 text-white/75"
                 }`}
               >
-                <span className="w-5 text-center shrink-0 inline-flex items-center justify-center text-base leading-none">{item.icon}</span>
-                <span>{item.label}</span>
+                <span className="flex items-center gap-3">
+                  <span className="w-5 text-center shrink-0 inline-flex items-center justify-center text-base leading-none">
+                    {item.icon}
+                  </span>
+                  <span>{item.label}</span>
+                </span>
+                {locked && (
+                  <span className="text-[10px] opacity-70" title="Sign in required">
+                    🔒
+                  </span>
+                )}
               </Link>
             );
           })}
+          {!isSignedIn && (
+            <div className="pt-4 mt-4 border-t border-white/10">
+              <Link
+                href="/report-found"
+                className={`flex items-center gap-3 px-3.5 py-2.5 rounded-md text-sm font-semibold transition-colors ${
+                  pathname === "/report-found"
+                    ? "bg-teal-600 text-white"
+                    : "bg-white/5 hover:bg-white/10 text-teal-300"
+                }`}
+              >
+                <span className="w-5 text-center shrink-0 inline-flex items-center justify-center text-base leading-none">
+                  🧭
+                </span>
+                <span>Report Found</span>
+              </Link>
+            </div>
+          )}
         </nav>
         <div className="px-6 py-5 border-t border-white/10">
           <div className="text-xs text-white/40 mb-3">
@@ -132,10 +163,14 @@ export default function DashboardShell({ children }) {
           />
           <aside className="relative w-64 max-w-[80vw] bg-navy-950 text-white flex flex-col z-10 shadow-2xl">
             <div className="flex items-center justify-between px-5 h-16 border-b border-white/10">
-              <div className="flex items-center gap-2.5">
+              <Link
+                href="/"
+                onClick={() => setDrawerOpen(false)}
+                className="flex items-center gap-2.5"
+              >
                 <Image src="/logo-icon.png" alt="TraceNet" width={28} height={28} className="rounded-[8px]" />
                 <span className="font-head font-extrabold text-white text-base">TraceNet</span>
-              </div>
+              </Link>
               <button
                 type="button"
                 onClick={() => setDrawerOpen(false)}
@@ -147,20 +182,42 @@ export default function DashboardShell({ children }) {
             <nav className="flex-1 px-4 py-5 space-y-1">
               {nav.map((item) => {
                 const active = pathname === item.href;
+                const locked = item.requiresAuth && !isSignedIn;
                 return (
                   <Link
                     key={item.href}
-                    href={item.href}
+                    href={locked ? `/sign-in?next=${encodeURIComponent(item.href)}` : item.href}
                     onClick={() => setDrawerOpen(false)}
-                    className={`flex items-center gap-3 px-3.5 py-2.5 rounded-md text-sm font-semibold ${
-                      active ? "bg-brand-600 text-white" : "text-white/75 hover:bg-white/5"
+                    className={`flex items-center justify-between px-3.5 py-2.5 rounded-md text-sm font-semibold ${
+                      active
+                        ? "bg-brand-600 text-white"
+                        : locked
+                        ? "text-white/45 hover:bg-white/5"
+                        : "text-white/75 hover:bg-white/5"
                     }`}
                   >
-                    <span className="w-5 text-center shrink-0 inline-flex items-center justify-center text-base leading-none">{item.icon}</span>
-                    <span>{item.label}</span>
+                    <span className="flex items-center gap-3">
+                      <span className="w-5 text-center shrink-0 inline-flex items-center justify-center text-base leading-none">
+                        {item.icon}
+                      </span>
+                      <span>{item.label}</span>
+                    </span>
+                    {locked && <span className="text-[10px] opacity-70">🔒</span>}
                   </Link>
                 );
               })}
+              {!isSignedIn && (
+                <Link
+                  href="/report-found"
+                  onClick={() => setDrawerOpen(false)}
+                  className="flex items-center gap-3 px-3.5 py-2.5 rounded-md text-sm font-semibold text-teal-300 bg-white/5 hover:bg-white/10 mt-3"
+                >
+                  <span className="w-5 text-center shrink-0 inline-flex items-center justify-center text-base leading-none">
+                    🧭
+                  </span>
+                  <span>Report Found</span>
+                </Link>
+              )}
             </nav>
             <div className="px-5 py-4 border-t border-white/10">
               {isSignedIn ? (
@@ -197,8 +254,10 @@ export default function DashboardShell({ children }) {
               >
                 ☰
               </button>
-              <Image src="/logo-icon.png" alt="TraceNet" width={28} height={28} className="rounded-[8px]" />
-              <span className="font-head font-extrabold text-navy-900">TraceNet</span>
+              <Link href="/" className="flex items-center gap-2">
+                <Image src="/logo-icon.png" alt="TraceNet" width={28} height={28} className="rounded-[8px]" />
+                <span className="font-head font-extrabold text-navy-900">TraceNet</span>
+              </Link>
             </div>
             <div className="hidden md:block font-head font-bold text-navy-900">
               {isSignedIn ? `Welcome back, ${firstName}` : "TraceNet Citizen Portal"}
@@ -221,9 +280,9 @@ export default function DashboardShell({ children }) {
                 </Link>
               )}
               <Link
-                href={isSignedIn ? "/profile" : "/sign-in"}
+                href="/profile"
                 className="w-9 h-9 rounded-full bg-brand-100 text-brand-600 flex items-center justify-center text-sm hover:ring-2 hover:ring-brand-600/30 transition-all"
-                title={isSignedIn ? "My Profile" : "Sign in"}
+                title={isSignedIn ? "My Profile" : "Profile & Safety Center"}
               >
                 👤
               </Link>
@@ -238,12 +297,13 @@ export default function DashboardShell({ children }) {
       <nav className="md:hidden fixed bottom-0 inset-x-0 h-14 bg-white border-t border-line flex items-center justify-around z-30">
         {nav.map((item) => {
           const active = pathname === item.href;
+          const locked = item.requiresAuth && !isSignedIn;
           return (
             <Link
               key={item.href}
-              href={item.href}
+              href={locked ? `/sign-in?next=${encodeURIComponent(item.href)}` : item.href}
               className={`flex flex-col items-center justify-center text-[10px] font-bold py-1 px-2 ${
-                active ? "text-brand-600" : "text-ink-400"
+                active ? "text-brand-600" : locked ? "text-ink-300" : "text-ink-400"
               }`}
             >
               <span className="text-base leading-none mb-0.5">{item.icon}</span>
