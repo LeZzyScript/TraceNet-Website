@@ -20,10 +20,14 @@ export default function CasesPage() {
     return mine.map((r) => {
       const match = bestByReport.get(r.id);
       const isResolved = r.status === "resolved";
+      const isDismissed = r.status === "dismissed";
       let badge = { label: "Submitted", className: "bg-amber-100 text-amber-800" };
       let note = `Reported at ${r.location} · Status: ${r.status}`;
 
-      if (isResolved) {
+      if (isDismissed) {
+        badge = { label: "Dismissed", className: "bg-slate-100 text-ink-500" };
+        note = r.cancelReason || "Marked as false alarm / cancelled";
+      } else if (isResolved) {
         badge = { label: "Resolved", className: "bg-[#EEF0F4] text-ink-500" };
         note = "Case marked resolved by authorities";
       } else if (match) {
@@ -33,6 +37,8 @@ export default function CasesPage() {
         badge = { label: "Forwarded to CCPO", className: "bg-blue-100 text-blue-800" };
       } else if (r.status === "verified") {
         badge = { label: "Verified", className: "bg-emerald-100 text-emerald-800" };
+      } else if (r.status === "pending_verification") {
+        badge = { label: "Pending Verification", className: "bg-amber-100 text-amber-800" };
       }
 
       return {
@@ -40,7 +46,7 @@ export default function CasesPage() {
         id: r.caseCode,
         typeLabel: r.type === "sighting" ? "Sighting" : "Missing",
         href: `/case-status?id=${r.id}`,
-        resolved: isResolved,
+        resolved: isResolved || isDismissed,
         badge,
         note,
       };

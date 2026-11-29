@@ -8,10 +8,8 @@ import { friendlyAuthError, signInForPortal } from "@/lib/auth";
 
 export default function BarangayLoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState(
-    isFirebaseConfigured ? "" : "Barangay Official — brgy.lahug@cebu.gov.ph"
-  );
-  const [password, setPassword] = useState(isFirebaseConfigured ? "" : "••••••••••••");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -46,7 +44,7 @@ export default function BarangayLoginPage() {
             Barangay Official Portal
           </h1>
           <p className="text-[#64748B] text-[11px] mt-1">
-            Brgy. Labangon / Lahug — Cebu City
+            Web-Only Portal · Authorized Barangay Admins &amp; Desk Workers
           </p>
         </div>
 
@@ -59,6 +57,7 @@ export default function BarangayLoginPage() {
               type="text"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              placeholder="Ex. labangon.admin"
               className="w-full px-3.5 py-2.5 text-xs text-[#1E293B] bg-[#F8FAFC] border border-[#CBD5E1] rounded-md focus:outline-none focus:border-[#1967D2]"
             />
           </div>
@@ -88,14 +87,9 @@ export default function BarangayLoginPage() {
             >
               {submitting ? "Signing in…" : "Sign In to Barangay Portal"}
             </button>
-            {isFirebaseConfigured && (
-              <Link
-                href="/barangay/dashboard"
-                className="mt-3 block text-center text-[11px] font-semibold text-slate-400 hover:text-[#1967D2]"
-              >
-                Continue in demo mode (sample data)
-              </Link>
-            )}
+            <p className="mt-3 text-center text-[11px] text-slate-400">
+              Need a desk worker account? Contact your Barangay Admin.
+            </p>
           </div>
         </form>
       </div>

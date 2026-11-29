@@ -16,11 +16,18 @@ import { isCloudinaryConfigured, uploadPhoto } from "@/lib/cloudinary";
 import { submitMissingReport } from "@/lib/db";
 import { validateReportEvidence } from "@/lib/aiMatcher";
 
+const BODY_BUILDS = ["Slim", "Average", "Athletic", "Heavy"];
+
 const EMPTY_FORM = {
   firstName: "",
+  middleName: "",
   lastName: "",
   age: "",
   gender: "Female",
+  height: "",
+  bodyBuild: "",
+  hair: "",
+  distinguishingMarks: "",
   lastSeenLocation: "",
   latitude: 10.308,
   longitude: 123.875,
@@ -39,8 +46,17 @@ export default function ReportMissingPage() {
   const { user, loading: authLoading } = useAuth();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [photoFile, setPhotoFile] = useState(null);
+  const [photoFiles, setPhotoFiles] = useState([]);
   const [formData, setFormData] = useState(EMPTY_FORM);
+
+  function handleAddPhoto(file) {
+    if (!file) return;
+    setPhotoFiles((prev) => (prev.length >= 3 ? prev : [...prev, file]));
+  }
+
+  function handleRemovePhoto(index) {
+    setPhotoFiles((prev) => prev.filter((_, i) => i !== index));
+  }
 
   const needsSignIn = isFirebaseConfigured && !authLoading && !user;
 
@@ -53,13 +69,16 @@ export default function ReportMissingPage() {
         setError("Please sign in to submit a report.");
         return;
       }
-      const fullName = `${formData.firstName} ${formData.lastName}`.trim();
+      const fullName = [formData.firstName, formData.middleName, formData.lastName]
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(" ");
       const check = validateReportEvidence({
         isSighting: false,
         name: fullName,
         location: formData.lastSeenLocation,
         barangay: formData.barangay,
-        photo: photoFile,
+        photo: photoFiles[0] || null,
         description: formData.clothingDescription,
       });
       if (!check.valid) {
@@ -68,16 +87,20 @@ export default function ReportMissingPage() {
       }
       setSubmitting(true);
       try {
-        let photoUrl = null;
-        if (photoFile) {
+        const photoUrls = [];
+        if (photoFiles.length > 0) {
           if (!isCloudinaryConfigured) {
             window.alert("Photo hosting is not configured; submitting without the photo.");
           } else {
-            try {
-              photoUrl = await uploadPhoto(photoFile);
-            } catch (uploadErr) {
+            const results = await Promise.allSettled(photoFiles.map((f) => uploadPhoto(f)));
+            let failed = 0;
+            for (const r of results) {
+              if (r.status === "fulfilled" && r.value) photoUrls.push(r.value);
+              else failed += 1;
+            }
+            if (failed > 0) {
               window.alert(
-                `${uploadErr.message} Your report will be submitted without the photo.`
+                `${failed} of ${photoFiles.length} photo(s) failed to upload. Submitting with the rest.`
               );
             }
           }
@@ -85,17 +108,27 @@ export default function ReportMissingPage() {
         const { id } = await submitWebReport(
           {
             type: "missing",
-            name: `${formData.firstName} ${formData.lastName}`.trim(),
+            name: fullName,
+            firstName: formData.firstName.trim(),
+            middleName: formData.middleName.trim(),
+            lastName: formData.lastName.trim(),
             age: formData.age,
             sex: formData.gender,
+            height: formData.height,
+            bodyBuild: formData.bodyBuild,
+            hair: formData.hair.trim(),
+            distinguishingMarks: formData.distinguishingMarks.trim(),
             location: formData.lastSeenLocation,
             latitude: formData.latitude,
             longitude: formData.longitude,
             description: formData.clothingDescription,
-            photoUrl,
+            photoUrl: photoUrls[0] || null,
+            photoUrls,
             reporterName: formData.reporterName,
             contactNumber: formData.contactNumber,
             relationship: formData.relationship,
+            eventDate: formData.dateMissing || null,
+            eventTime: formData.timeMissing || null,
             dateMissing: formData.dateMissing,
             timeMissing: formData.timeMissing,
             circumstances: formData.circumstances,
@@ -162,36 +195,65 @@ export default function ReportMissingPage() {
             <SectionLabel>Person details (Step 1 of 3)</SectionLabel>
             <div className="mb-4">
               <FileUpload
-                label="Upload a recent photo"
-                fileName={photoFile ? photoFile.name : undefined}
-                onChange={setPhotoFile}
-                hint="Used for AI facial matching (FaceNet 512-d embeddings) · JPG or PNG"
+                label={`Upload recent photo(s) (${photoFiles.length}/3)`}
+                fileName={photoFiles.length > 0 ? `${photoFiles.length} photo(s) attached` : undefined}
+                onChange={handleAddPhoto}
+                hint="Add 2–3 clear photos for AI facial matching · JPG or PNG"
               />
+              {photoFiles.length > 0 && (
+                <div className="flex flex-wrap gap-2 mt-2">
+                  {photoFiles.map((f, idx) => (
+                    <span
+                      key={f.name + idx}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 border border-line px-3 py-1 text-xs text-navy-900"
+                    >
+                      {f.name}
+                      <button
+                        type="button"
+                        onClick={() => handleRemovePhoto(idx)}
+                        className="text-ink-400 hover:text-red-600 font-bold"
+                      >
+                        ✕
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <Field label="First name">
-                <Input
-                  value={formData.firstName}
-                  onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
-                  required
-                />
-              </Field>
+            <div className="grid grid-cols-3 gap-3">
               <Field label="Last name">
                 <Input
                   value={formData.lastName}
                   onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
+                  placeholder="Ex. Dela Cruz"
                   required
+                />
+              </Field>
+              <Field label="First name">
+                <Input
+                  value={formData.firstName}
+                  onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
+                  placeholder="Ex. Juan"
+                  required
+                />
+              </Field>
+              <Field label="Middle name (optional)">
+                <Input
+                  value={formData.middleName}
+                  onChange={(e) => setFormData({ ...formData, middleName: e.target.value })}
+                  placeholder="Ex. Santos"
                 />
               </Field>
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-3 gap-3">
               <Field label="Age">
                 <Input
                   type="number"
                   value={formData.age}
                   onChange={(e) => setFormData({ ...formData, age: e.target.value })}
+                  placeholder="Ex. 24"
                   required
                 />
               </Field>
@@ -205,13 +267,62 @@ export default function ReportMissingPage() {
                   <option value="Other">Other</option>
                 </Select>
               </Field>
+              <Field label="Height (cm)">
+                <Input
+                  type="number"
+                  value={formData.height}
+                  onChange={(e) => setFormData({ ...formData, height: e.target.value })}
+                  placeholder="Ex. 165"
+                />
+              </Field>
+            </div>
+
+            <div className="mb-4">
+              <label className="block text-xs font-bold text-navy-900 mb-1.5">Body build</label>
+              <div className="flex flex-wrap gap-2">
+                {BODY_BUILDS.map((b) => (
+                  <button
+                    key={b}
+                    type="button"
+                    onClick={() =>
+                      setFormData((prev) => ({ ...prev, bodyBuild: prev.bodyBuild === b ? "" : b }))
+                    }
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                      formData.bodyBuild === b
+                        ? "bg-brand-600 text-white border-brand-600"
+                        : "bg-white text-ink-600 border-line hover:border-brand-600"
+                    }`}
+                  >
+                    {b}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <Field label="Hair description">
+                <Input
+                  value={formData.hair}
+                  onChange={(e) => setFormData({ ...formData, hair: e.target.value })}
+                  placeholder="Ex. Short black wavy hair"
+                />
+              </Field>
+              <Field label="Distinguishing marks">
+                <Input
+                  value={formData.distinguishingMarks}
+                  onChange={(e) =>
+                    setFormData({ ...formData, distinguishingMarks: e.target.value })
+                  }
+                  placeholder="Ex. Mole on left cheek, scar on arm"
+                />
+              </Field>
             </div>
 
             <Field label="Last known location">
               <Input
                 value={formData.lastSeenLocation}
                 onChange={(e) => setFormData({ ...formData, lastSeenLocation: e.target.value })}
-                placeholder="📍 Brgy. Labangon, Cebu City"
+                placeholder="Ex. Brgy. Labangon, Cebu City"
                 required
               />
             </Field>

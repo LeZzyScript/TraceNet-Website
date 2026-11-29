@@ -6,11 +6,11 @@ import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import { signOutUser } from "@/lib/auth";
 
-const nav = [
+const baseNav = [
   {
     href: "/barangay/dashboard",
     label: "Dashboard",
-    badge: null,
+    badgeKey: null,
     icon: (
       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
@@ -20,7 +20,7 @@ const nav = [
   {
     href: "/barangay/dashboard?view=reports",
     label: "Reports",
-    badge: "5",
+    badgeKey: "pendingVerify",
     icon: (
       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
@@ -30,7 +30,7 @@ const nav = [
   {
     href: "/barangay/dashboard?view=cases",
     label: "Cases",
-    badge: "12",
+    badgeKey: "active",
     icon: (
       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
@@ -40,7 +40,7 @@ const nav = [
   {
     href: "/match-alert",
     label: "Alerts",
-    badge: "3",
+    badgeKey: "aiMatches",
     icon: (
       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
@@ -49,18 +49,33 @@ const nav = [
   },
 ];
 
+const staffNavItem = {
+  href: "/barangay/dashboard?view=staff",
+  label: "Staff Accounts",
+  badgeKey: "staffCount",
+  icon: (
+    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+    </svg>
+  ),
+};
+
 export default function BarangayShell({
   children,
-  title = "Barangay Labangon — Dashboard",
+  title = "Barangay Portal — Dashboard",
   subtitle = "Cebu City LGU · First-Level Report Verification & AI Alert Review",
   activeNav = "Dashboard",
   onSelectNav,
+  counts = {},
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, profile } = useAuth();
-  const officialName = user ? profile?.name || user.displayName || "Barangay Official" : "Bgy. Jose Santos";
-  const officialEmail = user ? user.email : "jose@labangon.gov";
+  const { user, profile, role } = useAuth();
+  const isBarangayAdmin = role === "barangay_admin";
+  const barangayName = profile?.barangay || "Unassigned";
+  const nav = isBarangayAdmin ? [...baseNav, staffNavItem] : baseNav;
+  const officialName = user ? profile?.name || user.displayName || "Barangay Official" : "Not signed in";
+  const officialEmail = user ? user.email : "";
   const officialInitials = officialName
     .split(/\s+/)
     .filter(Boolean)
@@ -94,13 +109,18 @@ export default function BarangayShell({
         </button>
       </div>
 
-      <div className="px-4 pt-4 pb-2">
+      <div className="px-4 pt-4 pb-2 space-y-1.5">
         <div className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 flex items-center gap-2">
           <span className="w-2 h-2 rounded-full bg-emerald-400" />
-          <span className="text-[11px] font-semibold text-slate-300">
-            Brgy. Labangon Desk Online
+          <span className="text-[11px] font-semibold text-slate-300 truncate">
+            Brgy. {barangayName} Desk Online
           </span>
         </div>
+        {user && (
+          <div className="px-3 py-1 rounded-lg bg-[#1967D2]/20 border border-[#1967D2]/40 text-[10px] font-bold text-[#93C5FD] uppercase tracking-wider text-center">
+            {isBarangayAdmin ? "Barangay Admin" : "Barangay Worker"}
+          </div>
+        )}
       </div>
 
       <nav className="flex-1 px-3 py-3 space-y-1">
@@ -111,6 +131,7 @@ export default function BarangayShell({
           const isActive = activeNav
             ? activeNav === item.label
             : pathname === item.href;
+          const badgeVal = item.badgeKey ? counts?.[item.badgeKey] : null;
           return onSelectNav ? (
             <button
               key={item.label}
@@ -119,19 +140,18 @@ export default function BarangayShell({
                 onSelectNav(item.label);
                 setMobileDrawerOpen(false);
               }}
-              className={`w-full text-left flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all ${
-                isActive
+              className={`w-full text-left flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all ${isActive
                   ? "bg-[#1967D2] text-white shadow-md shadow-blue-950/40"
                   : "text-[#94AFC9] hover:bg-white/8 hover:text-white"
-              }`}
+                }`}
             >
               <span className="flex items-center gap-3">
                 {item.icon}
                 <span>{item.label}</span>
               </span>
-              {item.badge && (
+              {badgeVal > 0 && (
                 <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-white/15 text-white">
-                  {item.badge}
+                  {badgeVal}
                 </span>
               )}
             </button>
@@ -140,19 +160,18 @@ export default function BarangayShell({
               key={item.label}
               href={item.href}
               onClick={() => setMobileDrawerOpen(false)}
-              className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all ${
-                isActive
+              className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all ${isActive
                   ? "bg-[#1967D2] text-white shadow-md shadow-blue-950/40"
                   : "text-[#94AFC9] hover:bg-white/8 hover:text-white"
-              }`}
+                }`}
             >
               <span className="flex items-center gap-3">
                 {item.icon}
                 <span>{item.label}</span>
               </span>
-              {item.badge && (
+              {badgeVal > 0 && (
                 <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-white/15 text-white">
-                  {item.badge}
+                  {badgeVal}
                 </span>
               )}
             </Link>
@@ -267,9 +286,8 @@ export default function BarangayShell({
               <Link
                 key={item.label}
                 href={item.href}
-                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold ${
-                  isActive ? "text-[#1967D2]" : "text-slate-400 hover:text-slate-700"
-                }`}
+                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold ${isActive ? "text-[#1967D2]" : "text-slate-400 hover:text-slate-700"
+                  }`}
               >
                 {item.icon}
                 <span>{item.label}</span>

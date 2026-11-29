@@ -1,16 +1,20 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import BarangayShell from "@/components/BarangayShell";
 import DataModeBanner from "@/components/DataModeBanner";
 import { useLiveCases } from "@/lib/useLiveCases";
+import { createBarangayStaffAccount, friendlyAuthError } from "@/lib/auth";
 import {
   approveReport,
+  deleteBarangayStaffAccount,
   flagReport,
   forwardReport,
   reviewMatch,
   runAiScanAndPersistMatches,
+  subscribeBarangayStaff,
+  updateBarangayStaffAccount,
 } from "@/lib/liveData";
 import { barangayMetrics, toBarangayRow } from "@/lib/reportMapper";
 
@@ -29,11 +33,18 @@ export default function BarangayDashboardPage() {
     loading,
     error,
     user,
-    reports: liveReports,
+    profile,
+    role,
     allReports,
     matchByReport,
     matches,
-  } = useLiveCases(["barangay_official", "admin"]);
+  } = useLiveCases(["barangay_admin", "barangay_official"]);
+
+  const isBarangayAdmin = role === "barangay_admin";
+  const isAuthorized = Boolean(
+    user && (role === "barangay_admin" || role === "barangay_official")
+  );
+  const assignedBarangay = profile?.barangay || "";
 
   const [tab, setTab] = useState("New Reports");
   const [activeView, setActiveView] = useState("dashboard");
@@ -44,13 +55,48 @@ export default function BarangayDashboardPage() {
   const [announcementBody, setAnnouncementBody] = useState("");
   const [announcements, setAnnouncements] = useState([]);
 
+  const [staffList, setStaffList] = useState([]);
+  const [staffForm, setStaffForm] = useState({
+    name: "",
+    email: "",
+    password: "",
+    position: "Barangay Desk Officer",
+    contactNumber: "",
+  });
+  const [editingStaff, setEditingStaff] = useState(null);
+  const [staffError, setStaffError] = useState("");
+
+  useEffect(() => {
+    if (!live || !isBarangayAdmin || !assignedBarangay) {
+      setStaffList([]);
+      return undefined;
+    }
+    return subscribeBarangayStaff(
+      assignedBarangay,
+      (rows) => setStaffList(rows),
+      () => setStaffList([])
+    );
+  }, [live, isBarangayAdmin, assignedBarangay]);
+
   const actor = user
-    ? { uid: user.uid, name: user.displayName || user.email }
+    ? { uid: user.uid, name: profile?.name || user.displayName || user.email }
     : null;
 
+  const scopedReports = useMemo(() => {
+    if (!live) return [];
+    const activeOnly = allReports.filter((r) => r.status !== "dismissed");
+    if (!assignedBarangay) return activeOnly;
+    const norm = assignedBarangay.trim().toLowerCase();
+    return activeOnly.filter((r) => {
+      const brgy = String(r.barangay || "").trim().toLowerCase();
+      const loc = String(r.location || "").trim().toLowerCase();
+      return brgy === norm || loc.includes(norm);
+    });
+  }, [live, allReports, assignedBarangay]);
+
   const rows = useMemo(
-    () => (live ? liveReports.map((r) => toBarangayRow(r, matchByReport.get(r.id))) : []),
-    [live, liveReports, matchByReport]
+    () => scopedReports.map((r) => toBarangayRow(r, matchByReport.get(r.id))),
+    [scopedReports, matchByReport]
   );
 
   const metrics = barangayMetrics(rows);
@@ -142,6 +188,78 @@ export default function BarangayDashboardPage() {
     );
   }
 
+  async function handleCreateStaff(e) {
+    e.preventDefault();
+    if (!isBarangayAdmin || !assignedBarangay) return;
+    setStaffError("");
+    if (!staffForm.name.trim() || !staffForm.email.trim() || staffForm.password.length < 6) {
+      setStaffError("Provide full name, email, and a password of at least 6 characters.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await createBarangayStaffAccount({
+        ...staffForm,
+        barangay: assignedBarangay,
+        createdByUid: user?.uid,
+        createdByName: actor?.name,
+      });
+      setStaffForm({
+        name: "",
+        email: "",
+        password: "",
+        position: "Barangay Desk Officer",
+        contactNumber: "",
+      });
+      showNotification(`Created Barangay Worker account for ${staffForm.name.trim()}.`);
+    } catch (err) {
+      setStaffError(friendlyAuthError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSaveStaffEdit(e) {
+    e.preventDefault();
+    if (!isBarangayAdmin || !editingStaff?.uid) return;
+    setStaffError("");
+    setBusy(true);
+    try {
+      await updateBarangayStaffAccount(
+        editingStaff.uid,
+        {
+          name: editingStaff.name.trim(),
+          position: editingStaff.position.trim(),
+          contactNumber: editingStaff.contactNumber.trim(),
+          status: editingStaff.status,
+        },
+        actor
+      );
+      showNotification(`Updated account for ${editingStaff.name.trim()}.`);
+      setEditingStaff(null);
+    } catch {
+      setStaffError("Could not update staff account.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteStaff(member) {
+    if (!isBarangayAdmin || member.uid === user?.uid) return;
+    if (!window.confirm(`Remove ${member.name || member.email} from Brgy. ${assignedBarangay}?`)) {
+      return;
+    }
+    setBusy(true);
+    try {
+      await deleteBarangayStaffAccount(member.uid);
+      showNotification(`Removed ${member.name || member.email} from Brgy. ${assignedBarangay}.`);
+    } catch {
+      setStaffError("Could not delete staff account.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const displayedReports = rows.filter((r) => {
     if (tab === "New Reports") return true;
     if (tab.startsWith("AI Alerts")) return r.status === "Match" || r.scoreNum > 0;
@@ -149,25 +267,57 @@ export default function BarangayDashboardPage() {
     return true;
   });
 
+  const brgyLabel = assignedBarangay ? `Barangay ${assignedBarangay}` : "Barangay Portal";
+
   const viewTitle =
-    activeView === "verify" && selectedReport
+    activeView === "staff"
+      ? `${brgyLabel} — Staff Accounts`
+      : activeView === "verify" && selectedReport
       ? `Verify Report — Case ${selectedReport.caseDisplayId || selectedReport.id}`
       : activeView === "confirm-match"
       ? "Confirm AI Match"
-      : "Barangay Labangon — Dashboard";
+      : `${brgyLabel} — Dashboard`;
 
   const viewSubtitle =
-    activeView === "verify" && selectedReport
+    activeView === "staff"
+      ? `Barangay Admin Only · Create, edit, and remove ${brgyLabel} worker accounts`
+      : activeView === "verify" && selectedReport
       ? `Submitted by citizen · ${selectedReport.barangay}`
       : activeView === "confirm-match" && selectedReport
       ? `Case ${selectedReport.id} — ${selectedReport.personName}`
-      : "Cebu City LGU · First-Level Report Verification & AI Alert Review";
+      : `${isBarangayAdmin ? "Barangay Admin" : "Barangay Worker"} · First-Level Report Verification & AI Alert Review`;
+
+  if (configured && !authLoading && !isAuthorized) {
+    return (
+      <div className="min-h-screen bg-[#EEF2F7] flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 shadow-lg p-8 text-center space-y-4">
+          <div className="w-12 h-12 rounded-xl bg-rose-50 text-rose-600 mx-auto flex items-center justify-center text-xl">
+            🔒
+          </div>
+          <h1 className="text-lg font-extrabold text-[#0B2240]">
+            Barangay Portal Access Restricted
+          </h1>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            This web portal is restricted to authorized <strong>Barangay Admins</strong> and{" "}
+            <strong>Barangay Desk Workers</strong>. Please sign in with your official Barangay
+            account.
+          </p>
+          <Link
+            href="/barangay/login"
+            className="inline-block w-full py-3 rounded-xl bg-[#1967D2] hover:bg-[#1454B0] text-white font-bold text-xs transition-colors"
+          >
+            Go to Barangay Official Login
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   const emptyState = (
     <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-sm text-slate-500 shadow-xs">
       {loading
         ? "Loading live reports…"
-        : "No reports to show yet. Reports filed from the mobile app or website will appear here instantly."}
+        : `No reports for ${brgyLabel} yet. Reports filed from the mobile app or website will appear here instantly.`}
     </div>
   );
 
@@ -175,8 +325,16 @@ export default function BarangayDashboardPage() {
     <BarangayShell
       title={viewTitle}
       subtitle={viewSubtitle}
+      counts={{
+        pendingVerify: metrics.pendingVerify,
+        active: metrics.active,
+        aiMatches: aiAlertCount,
+        staffCount: staffList.length,
+      }}
       activeNav={
-        activeView === "verify"
+        activeView === "staff"
+          ? "Staff Accounts"
+          : activeView === "verify"
           ? "Reports"
           : activeView === "confirm-match"
           ? "Alerts"
@@ -191,6 +349,9 @@ export default function BarangayDashboardPage() {
         if (label === "Alerts" && firstMatchRow) {
           setSelectedId(firstMatchRow.id);
           setActiveView("confirm-match");
+        }
+        if (label === "Staff Accounts" && isBarangayAdmin) {
+          setActiveView("staff");
         }
       }}
     >
@@ -260,6 +421,18 @@ export default function BarangayDashboardPage() {
           >
             4. Community Announcements (Fig 4.1)
           </button>
+          {isBarangayAdmin && (
+            <button
+              onClick={() => setActiveView("staff")}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-all ${
+                activeView === "staff"
+                  ? "bg-[#0B2240] text-white shadow-xs"
+                  : "bg-blue-50 text-[#1967D2] hover:bg-blue-100"
+              }`}
+            >
+              5. Staff Accounts (Admin)
+            </button>
+          )}
         </div>
       </div>
 
@@ -787,6 +960,257 @@ export default function BarangayDashboardPage() {
                 <p className="text-xs text-slate-600 leading-relaxed">{a.body}</p>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {activeView === "staff" && isBarangayAdmin && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-4">
+            <div>
+              <h2 className="text-sm font-extrabold text-[#0B2240]">
+                {editingStaff
+                  ? `Edit Worker — ${editingStaff.name}`
+                  : `Create ${brgyLabel} Worker Account`}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Accounts created here are scoped strictly to {brgyLabel} (Barangay Worker role).
+              </p>
+            </div>
+
+            {staffError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
+                {staffError}
+              </div>
+            )}
+
+            {editingStaff ? (
+              <form onSubmit={handleSaveStaffEdit} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Full Name</label>
+                  <input
+                    type="text"
+                    value={editingStaff.name}
+                    onChange={(e) =>
+                      setEditingStaff({ ...editingStaff, name: e.target.value })
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Position</label>
+                  <input
+                    type="text"
+                    value={editingStaff.position}
+                    onChange={(e) =>
+                      setEditingStaff({ ...editingStaff, position: e.target.value })
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Contact Number
+                  </label>
+                  <input
+                    type="text"
+                    value={editingStaff.contactNumber}
+                    onChange={(e) =>
+                      setEditingStaff({ ...editingStaff, contactNumber: e.target.value })
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Status</label>
+                  <select
+                    value={editingStaff.status}
+                    onChange={(e) =>
+                      setEditingStaff({ ...editingStaff, status: e.target.value })
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs bg-white"
+                  >
+                    <option value="active">Active</option>
+                    <option value="suspended">Suspended</option>
+                  </select>
+                </div>
+                <div className="flex gap-2 pt-2">
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="flex-1 py-2.5 rounded-xl bg-[#1967D2] hover:bg-[#1454B0] text-white font-bold text-xs cursor-pointer"
+                  >
+                    Save Changes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingStaff(null)}
+                    className="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={handleCreateStaff} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">Full Name</label>
+                  <input
+                    type="text"
+                    value={staffForm.name}
+                    onChange={(e) => setStaffForm({ ...staffForm, name: e.target.value })}
+                    placeholder="Ex. Kagawad Elena Reyes"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Official Email
+                  </label>
+                  <input
+                    type="email"
+                    value={staffForm.email}
+                    onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })}
+                    placeholder="Ex. worker1@brgy.gov.ph"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Temporary Password
+                  </label>
+                  <input
+                    type="password"
+                    value={staffForm.password}
+                    onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
+                    placeholder="At least 6 characters"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
+                    required
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">Position</label>
+                    <input
+                      type="text"
+                      value={staffForm.position}
+                      onChange={(e) =>
+                        setStaffForm({ ...staffForm, position: e.target.value })
+                      }
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Contact Number
+                    </label>
+                    <input
+                      type="text"
+                      value={staffForm.contactNumber}
+                      onChange={(e) =>
+                        setStaffForm({ ...staffForm, contactNumber: e.target.value })
+                      }
+                      placeholder="Ex. 0917-123-4567"
+                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full py-2.5 rounded-xl bg-[#1967D2] hover:bg-[#1454B0] disabled:opacity-60 text-white font-bold text-xs cursor-pointer"
+                >
+                  {busy ? "Creating Account..." : `+ Create ${brgyLabel} Worker`}
+                </button>
+              </form>
+            )}
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-extrabold text-[#0B2240]">
+                {brgyLabel} Accounts ({staffList.length})
+              </h2>
+              <span className="text-[11px] font-semibold text-slate-400">
+                Scoped to {assignedBarangay || "your barangay"}
+              </span>
+            </div>
+
+            {staffList.length === 0 ? (
+              <p className="text-xs text-slate-500 py-6 text-center">
+                No staff accounts found for {brgyLabel} yet.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {staffList.map((member) => {
+                  const isSelf = member.uid === user?.uid;
+                  const isSuspended =
+                    String(member.status || "").toLowerCase() === "suspended";
+                  return (
+                    <div
+                      key={member.uid}
+                      className="py-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-[#0B2240] truncate">
+                            {member.name || member.email}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                              String(member.role || "").toLowerCase().includes("admin")
+                                ? "bg-blue-50 text-[#1967D2]"
+                                : "bg-slate-100 text-slate-600"
+                            }`}
+                          >
+                            {String(member.role || "").toLowerCase().includes("admin")
+                              ? "Admin"
+                              : "Worker"}
+                          </span>
+                          {isSuspended && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700">
+                              Suspended
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate">
+                          {member.email} · {member.position || "Barangay Desk Officer"}
+                        </div>
+                      </div>
+                      {!isSelf && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingStaff({
+                                uid: member.uid,
+                                name: member.name || "",
+                                position: member.position || "Barangay Desk Officer",
+                                contactNumber: member.contactNumber || "",
+                                status: isSuspended ? "suspended" : "active",
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteStaff(member)}
+                            className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-[11px] font-bold text-rose-700 cursor-pointer"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}

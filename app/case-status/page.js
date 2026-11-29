@@ -205,41 +205,92 @@ function CaseStatusInner() {
       <div className="flex items-center justify-between mb-1">
         <h1 className="font-head font-extrabold text-2xl text-navy-900">{caseTitle}</h1>
         <span
-          className={`text-xs font-bold ${isResolved ? "text-ink-500" : "text-success"
-            }`}
+          className={`text-xs font-bold ${
+            liveReport?.status === "dismissed" || isResolved ? "text-ink-500" : "text-success"
+          }`}
         >
-          ● {isResolved ? "Resolved / Closed" : "Active"}
+          ● {liveReport?.status === "dismissed" ? "Dismissed / False Alarm" : isResolved ? "Resolved / Closed" : "Active"}
         </span>
       </div>
-      <p className="text-sm text-ink-500 mb-8">
+      <p className="text-sm text-ink-500 mb-6">
         {liveReport?.createdAt
           ? `Submitted ${liveReport.createdAt.toLocaleString()}`
           : "Last updated 2 hrs ago"}
       </p>
 
-      <div className="mb-8">
-        {stages.map((s, i) => (
-          <div key={s.title} className="flex gap-3.5 relative pb-6 last:pb-0">
-            {i < stages.length - 1 && (
-              <div className="absolute left-[13px] top-7 bottom-0 w-0.5 bg-line" />
-            )}
-            <div
-              className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-extrabold shrink-0 z-10 ${dotStyle[s.state]}`}
-            >
-              {s.state === "done" ? "✓" : s.state === "active" ? "●" : i + 1}
-            </div>
-            <div>
+      {liveReport?.status === "dismissed" ? (
+        <div className="mb-8 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-ink-600">
+          🚫 This report was marked as a false alarm and cancelled{liveReport.cancelReason ? `: ${liveReport.cancelReason}` : "."}
+        </div>
+      ) : (
+        <div className="mb-8">
+          {stages.map((s, i) => (
+            <div key={s.title} className="flex gap-3.5 relative pb-6 last:pb-0">
+              {i < stages.length - 1 && (
+                <div className="absolute left-[13px] top-7 bottom-0 w-0.5 bg-line" />
+              )}
               <div
-                className={`text-sm font-bold ${s.state === "pending" ? "text-ink-400" : "text-navy-900"
-                  }`}
+                className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-extrabold shrink-0 z-10 ${dotStyle[s.state]}`}
               >
-                {s.title}
+                {s.state === "done" ? "✓" : s.state === "active" ? "●" : i + 1}
               </div>
-              <div className="text-xs text-ink-400">{s.meta}</div>
+              <div>
+                <div
+                  className={`text-sm font-bold ${s.state === "pending" ? "text-ink-400" : "text-navy-900"
+                    }`}
+                >
+                  {s.title}
+                </div>
+                <div className="text-xs text-ink-400">{s.meta}</div>
+              </div>
             </div>
+          ))}
+        </div>
+      )}
+
+      {(liveReport?.photoUrls?.length > 0 ||
+        liveReport?.height ||
+        liveReport?.bodyBuild ||
+        liveReport?.hair ||
+        liveReport?.distinguishingMarks ||
+        liveReport?.eventDate) && (
+        <Card className="p-5 mb-6 space-y-3">
+          {liveReport.photoUrls?.length > 0 && (
+            <div className="grid grid-cols-3 gap-2">
+              {liveReport.photoUrls.slice(0, 3).map((url, idx) => (
+                <img
+                  key={url + idx}
+                  src={url}
+                  alt={`Report photo ${idx + 1}`}
+                  className="w-full h-24 object-cover rounded-lg border border-line"
+                />
+              ))}
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2 text-xs text-ink-600">
+            {liveReport.height && (
+              <div><strong className="text-navy-900">Height:</strong> {liveReport.height} cm</div>
+            )}
+            {liveReport.bodyBuild && (
+              <div><strong className="text-navy-900">Body Build:</strong> {liveReport.bodyBuild}</div>
+            )}
+            {liveReport.hair && (
+              <div><strong className="text-navy-900">Hair:</strong> {liveReport.hair}</div>
+            )}
+            {liveReport.eventDate && (
+              <div>
+                <strong className="text-navy-900">Date/Time:</strong> {liveReport.eventDate}
+                {liveReport.eventTime ? ` · ${liveReport.eventTime}` : ""}
+              </div>
+            )}
           </div>
-        ))}
-      </div>
+          {liveReport.distinguishingMarks && (
+            <div className="text-xs text-ink-600">
+              <strong className="text-navy-900">Distinguishing Marks:</strong> {liveReport.distinguishingMarks}
+            </div>
+          )}
+        </Card>
+      )}
 
       <Card className="p-4 mb-5">
         {details.map(([label, value]) => (

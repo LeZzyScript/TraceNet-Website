@@ -53,7 +53,9 @@ export default function SightingsMapPage() {
   }, [customCenter, centerBarangay]);
 
   const sourceReports = useMemo(() => {
-    if (live && allReports.length > 0) return allReports;
+    if (live && allReports.length > 0) {
+      return allReports.filter((r) => r.status !== "resolved" && r.status !== "dismissed");
+    }
     return [];
   }, [live, allReports]);
 
