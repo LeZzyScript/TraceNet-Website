@@ -7,6 +7,7 @@ import DataModeBanner from "@/components/DataModeBanner";
 import { useLiveCases } from "@/lib/useLiveCases";
 import { resolveReport, updateReportDetails } from "@/lib/liveData";
 import { toCcpoRow } from "@/lib/reportMapper";
+import { formatStation, isReportForStation } from "@/lib/ccpoStations";
 
 const CCPO_OFFICERS = [
   "P/Capt. R. Dizon (Station 10)",
@@ -24,9 +25,14 @@ export default function CCPOCasesPage() {
     loading,
     error,
     user,
+    profile,
     reports: liveReports,
     matchByReport,
   } = useLiveCases(["ccpo_admin", "ccpo_officer"]);
+
+  const myStation = formatStation(profile?.station, "");
+  const hasStation = myStation.number != null;
+  const [scope, setScope] = useState("station");
 
   const [activeTab, setActiveTab] = useState("all");
   const [search, setSearch] = useState("");
@@ -80,10 +86,15 @@ export default function CCPOCasesPage() {
     );
   }
 
-  const cases = useMemo(
-    () => (live ? liveReports.map((r) => toCcpoRow(r, matchByReport.get(r.id))) : []),
-    [live, liveReports, matchByReport]
-  );
+  // "My station" = reports barangays forwarded to this station's jurisdiction.
+  const cases = useMemo(() => {
+    if (!live) return [];
+    const scoped =
+      hasStation && scope === "station"
+        ? liveReports.filter((r) => isReportForStation(r, profile?.station))
+        : liveReports;
+    return scoped.map((r) => toCcpoRow(r, matchByReport.get(r.id)));
+  }, [live, liveReports, matchByReport, hasStation, scope, profile?.station]);
 
   const counts = {
     active: cases.filter((c) => c.category === "active").length,
@@ -150,6 +161,32 @@ export default function CCPOCasesPage() {
       {actionError && (
         <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-semibold text-rose-700">
           {actionError}
+        </div>
+      )}
+      {hasStation && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+          <div className="inline-flex bg-slate-100/80 p-1 rounded-xl">
+            {[
+              { id: "station", label: `${myStation.short} inbox` },
+              { id: "citywide", label: "Citywide" },
+            ].map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setScope(s.id)}
+                className={`px-3.5 py-1.5 rounded-lg font-bold cursor-pointer ${
+                  scope === s.id ? "bg-[#0B2240] text-white" : "text-slate-600 hover:bg-white/60"
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+          <span className="text-slate-500">
+            {scope === "station"
+              ? `Cases barangays forwarded to ${myStation.short} (${myStation.street}) by jurisdiction.`
+              : "All reports across Cebu City."}
+          </span>
         </div>
       )}
       <div className="bg-white border border-slate-200/80 rounded-2xl p-3.5 mb-5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-xs">
@@ -221,7 +258,14 @@ export default function CCPOCasesPage() {
                       </div>
                     </div>
                   </td>
-                  <td className="py-3.5 px-5 font-semibold text-slate-600">{c.barangay}</td>
+                  <td className="py-3.5 px-5 font-semibold text-slate-600">
+                    {c.barangay}
+                    {c.assignedStation && (
+                      <span className="block text-[10px] font-bold text-[#1967D2]">
+                        → {formatStation(c.assignedStation).short}
+                      </span>
+                    )}
+                  </td>
                   <td className="py-3.5 px-5">
                     <span className={`inline-flex items-center text-[11px] font-bold px-2.5 py-1 rounded-full ${c.statusBadge}`}>
                       {c.status}

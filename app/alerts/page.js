@@ -8,6 +8,7 @@ import Button from "@/components/ui/Button";
 import { useAuth } from "@/components/AuthProvider";
 import { useLiveCases } from "@/lib/useLiveCases";
 import { relativeTime } from "@/lib/reportMapper";
+import { subscribeAnnouncementsFor } from "@/lib/liveData";
 
 const ALERT_TABS = [
   { key: "all", label: "All" },
@@ -27,8 +28,19 @@ const BADGE_MAP = {
 };
 
 export default function AlertsPage() {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const { allReports, matches, loading } = useLiveCases();
+  const homeBarangay = profile?.barangay || "";
+  const [announcements, setAnnouncements] = useState([]);
+
+  // Announcements barangays addressed to this citizen's home barangay.
+  useEffect(() => {
+    if (!user || user.isAnonymous || !homeBarangay) {
+      setAnnouncements([]);
+      return undefined;
+    }
+    return subscribeAnnouncementsFor(homeBarangay, setAnnouncements, () => setAnnouncements([]));
+  }, [user, homeBarangay]);
   const [filter, setFilter] = useState("all");
   const [readIds, setReadIds] = useState([]);
 
@@ -157,6 +169,39 @@ export default function AlertsPage() {
             </button>
           )}
         </div>
+
+        {announcements.length > 0 && (
+          <section className="mb-6 space-y-2.5" aria-label="Barangay announcements">
+            <h2 className="text-xs font-extrabold uppercase tracking-wide text-ink-900">
+              Announcements for Brgy. {homeBarangay}
+            </h2>
+            {announcements.slice(0, 5).map((a) => (
+              <Card key={a.id} className="p-4 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span
+                    className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
+                      a.priority === "Urgent"
+                        ? "bg-rose-100 text-rose-800"
+                        : a.priority === "High Priority"
+                        ? "bg-amber-100 text-amber-800"
+                        : "bg-blue-100 text-blue-800"
+                    }`}
+                  >
+                    {a.priority || "Normal"}
+                  </span>
+                  <span className="text-[11px] text-ink-400">
+                    From Brgy. {a.sourceBarangay || "—"}
+                    {a.createdAt ? ` · ${relativeTime(a.createdAt)}` : ""}
+                  </span>
+                </div>
+                <div className="font-bold text-sm text-navy-900 break-words">{a.title}</div>
+                <p className="text-xs text-ink-600 leading-relaxed whitespace-pre-line break-words">
+                  {a.body}
+                </p>
+              </Card>
+            ))}
+          </section>
+        )}
 
         <div className="flex flex-wrap gap-1.5 mb-6">
           {ALERT_TABS.map((tab) => (

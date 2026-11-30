@@ -13,17 +13,55 @@ import {
 } from "@/lib/auth";
 import {
   approveReport,
+  deleteAnnouncement,
   deleteBarangayStaffAccount,
+  deleteReport,
   flagReport,
   forwardReport,
+  publishAnnouncement,
   reviewMatch,
   runAiScanAndPersistMatches,
+  setReportStatus,
+  subscribeAnnouncementsFrom,
   subscribeBarangayStaff,
   updateBarangayStaffAccount,
 } from "@/lib/liveData";
 import { barangayMetrics, toBarangayRow } from "@/lib/reportMapper";
 import { NameFields, ContactInput } from "@/components/ui/PersonFields";
 import { EMPTY_NAME, composeFullName, nameParts, validateContact, validateNameParts } from "@/lib/validation";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
+import BarangaySelect, { CEBU_CITY_BARANGAYS } from "@/components/ui/BarangaySelect";
+import { stationForBarangay, formatStation } from "@/lib/ccpoStations";
+
+const STATUS_OPTIONS = [
+  { value: "submitted", label: "Submitted (pending verify)" },
+  { value: "pending_verification", label: "Pending verification" },
+  { value: "verified", label: "Verified" },
+  { value: "forwarded", label: "Forwarded to CCPO" },
+  { value: "resolved", label: "Resolved" },
+  { value: "dismissed", label: "Dismissed" },
+];
+
+/** Which workflow buttons are already done / unavailable for a report row. */
+function reportActionState(r) {
+  const raw = r?.rawStatus;
+  const closed = raw === "resolved" || raw === "dismissed";
+  const verified = raw === "verified" || raw === "forwarded" || raw === "resolved";
+  const forwarded = raw === "forwarded" || raw === "resolved";
+  const flagged = Boolean(r?.flagged);
+  return {
+    verified,
+    forwarded,
+    flagged,
+    closed,
+    canApprove: !verified && !flagged && !closed,
+    canFlag: !flagged && !forwarded && !closed,
+    canForward: verified && !forwarded && !flagged && !closed,
+  };
+}
+
+const GREYED =
+  "disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 disabled:shadow-none disabled:cursor-not-allowed";
 
 function Avatar({ photoUrl, initials, className }) {
   if (photoUrl) {
@@ -65,6 +103,20 @@ function StatusPill({ status }) {
     return (
       <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold px-2.5 py-0.5 rounded-full whitespace-nowrap">
         ✓ Resolved
+      </span>
+    );
+  }
+  if (status === "Flagged") {
+    return (
+      <span className="bg-rose-50 text-rose-600 border border-rose-200 text-[11px] font-bold px-2.5 py-0.5 rounded-full whitespace-nowrap">
+        ⚑ Flagged
+      </span>
+    );
+  }
+  if (status === "Dismissed") {
+    return (
+      <span className="bg-slate-100 text-slate-500 border border-slate-200 text-[11px] font-bold px-2.5 py-0.5 rounded-full whitespace-nowrap line-through">
+        Dismissed
       </span>
     );
   }
@@ -117,6 +169,9 @@ export default function BarangayWorkspace({ mode = "worker" }) {
   const [announcementTitle, setAnnouncementTitle] = useState("");
   const [announcementBody, setAnnouncementBody] = useState("");
   const [announcements, setAnnouncements] = useState([]);
+  const [announcementTargets, setAnnouncementTargets] = useState([]);
+  const [announcementPriority, setAnnouncementPriority] = useState("Normal");
+  const [targetQuery, setTargetQuery] = useState("");
 
   const [staffList, setStaffList] = useState([]);
   const [staffForm, setStaffForm] = useState({
@@ -128,6 +183,9 @@ export default function BarangayWorkspace({ mode = "worker" }) {
   });
   const [editingStaff, setEditingStaff] = useState(null);
   const [staffError, setStaffError] = useState("");
+  const [confirmState, setConfirmState] = useState(null);
+  const [confirmReason, setConfirmReason] = useState("");
+  const [adminStatus, setAdminStatus] = useState({ status: "", flagged: false });
 
   useEffect(() => {
     if (!isAdminPortal && configured && !authLoading && isBarangayAdmin) {
@@ -163,9 +221,41 @@ export default function BarangayWorkspace({ mode = "worker" }) {
     ? { uid: user.uid, name: profile?.name || user.displayName || user.email }
     : null;
 
+  // Announcements published by this barangay (persisted; citizens of each target barangay see them).
+  useEffect(() => {
+    if (!live || !assignedBarangay) {
+      setAnnouncements([]);
+      return undefined;
+    }
+    return subscribeAnnouncementsFrom(
+      assignedBarangay,
+      (rows) => setAnnouncements(rows),
+      () => setAnnouncements([])
+    );
+  }, [live, assignedBarangay]);
+
+  const myStation = useMemo(() => stationForBarangay(assignedBarangay), [assignedBarangay]);
+  const stationBarangays = useMemo(
+    () =>
+      myStation
+        ? CEBU_CITY_BARANGAYS.filter(
+            (b) => stationForBarangay(b)?.station.number === myStation.station.number
+          )
+        : [],
+    [myStation]
+  );
+
+  useEffect(() => {
+    if (assignedBarangay) setAnnouncementTargets((t) => (t.length ? t : [assignedBarangay]));
+  }, [assignedBarangay]);
+
   const scopedReports = useMemo(() => {
     if (!live) return [];
-    const activeOnly = allReports.filter((r) => r.status !== "dismissed");
+    // Barangay admins control the whole workflow, so they also see dismissed reports
+    // (to restore them); workers only see the active queue.
+    const activeOnly = isAdminPortal
+      ? allReports
+      : allReports.filter((r) => r.status !== "dismissed");
     if (!assignedBarangay) return activeOnly;
     const norm = assignedBarangay.trim().toLowerCase();
     return activeOnly.filter((r) => {
@@ -173,7 +263,7 @@ export default function BarangayWorkspace({ mode = "worker" }) {
       const loc = String(r.location || "").trim().toLowerCase();
       return brgy === norm || loc.includes(norm);
     });
-  }, [live, allReports, assignedBarangay]);
+  }, [live, allReports, assignedBarangay, isAdminPortal]);
 
   const rows = useMemo(
     () => scopedReports.map((r) => toBarangayRow(r, matchByReport.get(r.id))),
@@ -220,6 +310,11 @@ export default function BarangayWorkspace({ mode = "worker" }) {
       if (reportFilter === "missing" && r.type !== "missing") return false;
       if (reportFilter === "sighting" && r.type !== "sighting") return false;
       if (reportFilter === "flagged" && r.status !== "Flagged") return false;
+      if (reportFilter === "dismissed") {
+        if (r.status !== "Dismissed") return false;
+      } else if (r.status === "Dismissed") {
+        return false;
+      }
       if (q) {
         const hay = `${r.id} ${r.personName} ${r.lastSeen} ${r.reporter} ${r.description}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -233,6 +328,13 @@ export default function BarangayWorkspace({ mode = "worker" }) {
     rows.find((r) => r.docId === selectedReportId) ||
     reportQueue[0] ||
     null;
+
+  useEffect(() => {
+    setAdminStatus({
+      status: selectedReport?.rawStatus || "submitted",
+      flagged: Boolean(selectedReport?.flagged),
+    });
+  }, [selectedReport?.docId, selectedReport?.rawStatus, selectedReport?.flagged]);
 
   const casesList = useMemo(() => {
     const q = caseSearch.trim().toLowerCase();
@@ -285,7 +387,9 @@ export default function BarangayWorkspace({ mode = "worker" }) {
       showNotification(successMsg);
     } catch (e) {
       showNotification(
-        e?.code === "permission-denied"
+        e?.code === "tracenet/invalid-input"
+          ? e.message
+          : e?.code === "permission-denied"
           ? "Action blocked: Firestore denied the write for this account."
           : "Action failed. Please try again."
       );
@@ -299,25 +403,134 @@ export default function BarangayWorkspace({ mode = "worker" }) {
     setActiveView("reports");
   }
 
+  // ---- Confirm-first workflow actions --------------------------------------
+  function askConfirm(config) {
+    setConfirmReason(config.defaultReason || "");
+    setConfirmState(config);
+  }
+
+  async function runConfirmed() {
+    if (!confirmState) return;
+    const { run, success } = confirmState;
+    const reason = confirmReason.trim();
+    await runAction(() => run(reason), typeof success === "function" ? success(reason) : success);
+    setConfirmState(null);
+  }
+
   function handleApproveReport(r) {
-    runAction(
-      () => approveReport(r.docId, actor),
-      `Report ${r.id} approved and verified. AI matching can now run.`
-    );
+    askConfirm({
+      title: `Approve & verify ${r.id}?`,
+      body: (
+        <>
+          <p>
+            <strong>{r.personName}</strong> · {r.barangay}. Verifying confirms this report is valid
+            for your jurisdiction. It can then be forwarded to the CCPO station.
+          </p>
+          <p className="text-slate-400">AI matching stays available at any time.</p>
+        </>
+      ),
+      confirmLabel: "Yes, approve & verify",
+      tone: "success",
+      run: () => approveReport(r.docId, actor),
+      success: `Report ${r.id} approved and verified.`,
+    });
   }
 
   function handleFlagReport(r) {
-    runAction(
-      () => flagReport(r.docId, "Flagged as duplicate / incomplete", actor),
-      `Report ${r.id} flagged as duplicate / incomplete.`
-    );
+    askConfirm({
+      title: `Flag ${r.id}?`,
+      body: (
+        <p>
+          Flagged reports are held back from CCPO forwarding until an admin restores them. State the
+          reason so the reporter and other officials know what to fix.
+        </p>
+      ),
+      reasonLabel: "Reason for flagging",
+      reasonRequired: true,
+      defaultReason: "Duplicate / incomplete report",
+      confirmLabel: "Flag report",
+      tone: "danger",
+      run: (reason) => flagReport(r.docId, reason, actor),
+      success: (reason) => `Report ${r.id} flagged: ${reason}`,
+    });
   }
 
   function handleForwardToCCPO(r) {
-    runAction(
-      () => forwardReport(r.docId, actor),
-      `Report ${r.id} forwarded to CCPO Command.`
-    );
+    const routed = stationForBarangay(r.rawBarangay);
+    if (!routed) {
+      showNotification(`Report ${r.id} has no Cebu City barangay, so it can't be routed to a station.`);
+      return;
+    }
+    askConfirm({
+      title: `Forward ${r.id} to CCPO?`,
+      body: (
+        <>
+          <p>
+            Last seen in <strong>{r.barangay}</strong>, so this case goes to the station with
+            jurisdiction:
+          </p>
+          <p className="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 font-bold text-[#0B2240]">
+            {routed.station.short}
+            <span className="block font-medium text-slate-500">
+              {routed.station.street} · {routed.station.area}
+            </span>
+          </p>
+          {routed.source === "nearest" && (
+            <p className="text-slate-400">
+              Station assigned by nearest jurisdiction. Official mapping can be set in
+              lib/ccpoStations.js.
+            </p>
+          )}
+        </>
+      ),
+      confirmLabel: `Forward to ${routed.station.short}`,
+      tone: "navy",
+      run: () => forwardReport(r.docId, actor, { barangay: r.rawBarangay }),
+      success: `Report ${r.id} forwarded to ${routed.station.short}.`,
+    });
+  }
+
+  function handleSetStatus(r, nextStatus, nextFlagged) {
+    const label = STATUS_OPTIONS.find((o) => o.value === nextStatus)?.label || nextStatus;
+    askConfirm({
+      title: `Update ${r.id} status?`,
+      body: (
+        <p>
+          Change status to <strong>{label}</strong>
+          {nextFlagged ? " (flagged)" : ""}. This overrides the current workflow stage.
+        </p>
+      ),
+      reasonLabel: "Note (saved with the report)",
+      confirmLabel: "Update status",
+      tone: "primary",
+      run: (note) =>
+        setReportStatus(
+          r.docId,
+          { status: nextStatus, flagged: nextFlagged, note },
+          actor,
+          { barangay: r.rawBarangay, verifiedAt: r.verifiedAt }
+        ),
+      success: `Report ${r.id} set to ${label}.`,
+    });
+  }
+
+  function handleDeleteReport(r) {
+    askConfirm({
+      title: `Delete ${r.id} permanently?`,
+      body: (
+        <p>
+          This removes <strong>{r.personName}</strong>&apos;s report and its AI matches. It can&apos;t
+          be undone. Prefer <em>Dismissed</em> if you may need it later.
+        </p>
+      ),
+      confirmLabel: "Delete report",
+      tone: "danger",
+      run: async () => {
+        await deleteReport(r.docId);
+        setSelectedReportId(null);
+      },
+      success: `Report ${r.id} deleted.`,
+    });
   }
 
   function handleConfirmMatch(matchId, label) {
@@ -592,10 +805,29 @@ export default function BarangayWorkspace({ mode = "worker" }) {
       onSelectNav={(id) => setActiveView(id)}
     >
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 bg-[#0B2240] text-white text-xs font-bold px-4 py-3 rounded-xl shadow-lg border border-[#1967D2]">
-          ✓ {toast}
+        <div
+          role="status"
+          className="fixed bottom-20 lg:bottom-5 left-4 right-4 sm:left-auto sm:right-5 sm:max-w-sm z-50 bg-[#0B2240] text-white text-xs font-bold px-4 py-3 rounded-xl shadow-lg border border-[#1967D2]"
+        >
+          {toast}
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(confirmState)}
+        title={confirmState?.title}
+        confirmLabel={confirmState?.confirmLabel}
+        tone={confirmState?.tone}
+        busy={busy}
+        reasonLabel={confirmState?.reasonLabel}
+        reasonRequired={confirmState?.reasonRequired}
+        reason={confirmReason}
+        onReasonChange={setConfirmReason}
+        onConfirm={runConfirmed}
+        onCancel={() => setConfirmState(null)}
+      >
+        {confirmState?.body}
+      </ConfirmDialog>
 
       <DataModeBanner
         live={live}
@@ -850,6 +1082,9 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                 { id: "missing", label: "Missing Persons" },
                 { id: "sighting", label: "Found / Sightings" },
                 { id: "flagged", label: "Flagged" },
+                ...(isAdminPortal
+                  ? [{ id: "dismissed", label: `Dismissed (${rows.filter((r) => r.status === "Dismissed").length})` }]
+                  : []),
               ].map((f) => (
                 <button
                   key={f.id}
@@ -993,40 +1228,147 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 pt-2 border-t border-slate-100">
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleApproveReport(selectedReport)}
-                        className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold text-xs py-2.5 px-3 rounded-xl shadow-xs transition-colors cursor-pointer"
-                      >
-                        ✓ Approve &amp; Verify
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleFlagReport(selectedReport)}
-                        className="bg-rose-50 hover:bg-rose-100 disabled:opacity-60 text-rose-600 border border-rose-200 font-bold text-xs py-2.5 px-3 rounded-xl transition-colors cursor-pointer"
-                      >
-                        ✕ Flag Report
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleForwardToCCPO(selectedReport)}
-                        className="bg-[#0B2240] hover:bg-[#16355D] disabled:opacity-60 text-white font-bold text-xs py-2.5 px-3 rounded-xl shadow-xs transition-colors cursor-pointer"
-                      >
-                        Forward to CCPO →
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy || !live}
-                        onClick={() => handleRunAiScanForReport(selectedReport.docId)}
-                        className="bg-blue-50 hover:bg-blue-100 disabled:opacity-50 text-[#1967D2] border border-blue-200 font-bold text-xs py-2.5 px-3 rounded-xl transition-colors cursor-pointer"
-                      >
-                        ✨ Run AI Scan
-                      </button>
-                    </div>
+                    {(() => {
+                      const st = reportActionState(selectedReport);
+                      const routed = stationForBarangay(selectedReport.rawBarangay);
+                      const assigned = selectedReport.assignedStation
+                        ? formatStation(selectedReport.assignedStation)
+                        : null;
+                      return (
+                        <>
+                          <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-3 py-2 text-[11px] text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="font-bold text-slate-700">CCPO station:</span>
+                            {assigned ? (
+                              <span>
+                                Forwarded to <strong>{assigned.short}</strong> · {assigned.street}
+                              </span>
+                            ) : routed ? (
+                              <span>
+                                Will route to <strong>{routed.station.short}</strong> ·{" "}
+                                {routed.station.street}
+                              </span>
+                            ) : (
+                              <span className="text-rose-600">No Cebu City barangay on this report</span>
+                            )}
+                            {selectedReport.flagged && selectedReport.flagReason && (
+                              <span className="basis-full text-rose-600">
+                                ⚑ Flag reason: {selectedReport.flagReason}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5 pt-2 border-t border-slate-100">
+                            <button
+                              type="button"
+                              disabled={busy || !st.canApprove}
+                              onClick={() => handleApproveReport(selectedReport)}
+                              title={st.verified ? "Already verified" : st.flagged ? "Flagged reports can't be approved" : undefined}
+                              className={`bg-emerald-600 hover:bg-emerald-700 text-white border border-transparent font-bold text-xs py-2.5 px-3 rounded-xl shadow-xs transition-colors cursor-pointer ${GREYED}`}
+                            >
+                              {st.verified ? "✓ Verified" : "✓ Approve & Verify"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy || !st.canFlag}
+                              onClick={() => handleFlagReport(selectedReport)}
+                              title={st.flagged ? "Already flagged" : st.forwarded ? "Already with CCPO" : undefined}
+                              className={`bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 font-bold text-xs py-2.5 px-3 rounded-xl transition-colors cursor-pointer ${GREYED}`}
+                            >
+                              {st.flagged ? "⚑ Flagged" : "✕ Flag Report"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy || !st.canForward}
+                              onClick={() => handleForwardToCCPO(selectedReport)}
+                              title={
+                                st.forwarded
+                                  ? "Already forwarded"
+                                  : !st.verified
+                                  ? "Approve & verify the report first"
+                                  : st.flagged
+                                  ? "Flagged reports can't be forwarded"
+                                  : undefined
+                              }
+                              className={`bg-[#0B2240] hover:bg-[#16355D] text-white border border-transparent font-bold text-xs py-2.5 px-3 rounded-xl shadow-xs transition-colors cursor-pointer ${GREYED}`}
+                            >
+                              {st.forwarded
+                                ? `✓ With ${assigned?.short || "CCPO"}`
+                                : "Forward to CCPO →"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy || !live}
+                              onClick={() => handleRunAiScanForReport(selectedReport.docId)}
+                              className="bg-blue-50 hover:bg-blue-100 disabled:opacity-50 text-[#1967D2] border border-blue-200 font-bold text-xs py-2.5 px-3 rounded-xl transition-colors cursor-pointer"
+                            >
+                              ✨ Run AI Scan
+                            </button>
+                          </div>
+                          {!st.verified && !st.flagged && !st.closed && (
+                            <p className="text-[11px] text-slate-400 -mt-2">
+                              Workflow: approve &amp; verify → forward to the CCPO station. AI scan can run any time.
+                            </p>
+                          )}
+
+                          {isAdminPortal && isBarangayAdmin && (
+                            <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3 space-y-2.5">
+                              <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-800">
+                                Admin controls
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2 items-end">
+                                <label className="text-xs">
+                                  <span className="block font-bold text-slate-700 mb-1">Report status</span>
+                                  <select
+                                    value={adminStatus.status || selectedReport.rawStatus || "submitted"}
+                                    onChange={(e) => setAdminStatus((s) => ({ ...s, status: e.target.value }))}
+                                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-base sm:text-xs"
+                                  >
+                                    {STATUS_OPTIONS.map((o) => (
+                                      <option key={o.value} value={o.value}>
+                                        {o.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 py-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={adminStatus.flagged}
+                                    onChange={(e) => setAdminStatus((s) => ({ ...s, flagged: e.target.checked }))}
+                                    className="h-4 w-4"
+                                  />
+                                  Flagged
+                                </label>
+                              </div>
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    handleSetStatus(
+                                      selectedReport,
+                                      adminStatus.status || selectedReport.rawStatus || "submitted",
+                                      adminStatus.flagged
+                                    )
+                                  }
+                                  className={`py-2 rounded-xl bg-[#1967D2] hover:bg-[#1454B0] text-white font-bold text-xs cursor-pointer ${GREYED}`}
+                                >
+                                  Update status
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleDeleteReport(selectedReport)}
+                                  className={`py-2 rounded-xl bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 font-bold text-xs cursor-pointer ${GREYED}`}
+                                >
+                                  🗑 Delete report
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                   </div>
                 )}
               </div>
@@ -1129,16 +1471,21 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                       AI Score: <strong className="text-[#1967D2]">{c.score}</strong> · {c.submitted}
                     </div>
                     <div className="flex items-center gap-2">
-                      {c.status !== "Escalated" && c.status !== "Resolved" && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => handleForwardToCCPO(c)}
-                          className="px-3 py-1.5 rounded-lg bg-[#0B2240] hover:bg-[#16355D] text-white text-[11px] font-bold cursor-pointer"
-                        >
-                          Forward to CCPO
-                        </button>
-                      )}
+                      {c.status !== "Resolved" && (() => {
+                        const st = reportActionState(c);
+                        return (
+                          <button
+                            type="button"
+                            disabled={busy || !st.canForward}
+                            onClick={() => handleForwardToCCPO(c)}
+                            className={`px-3 py-1.5 rounded-lg bg-[#0B2240] hover:bg-[#16355D] text-white border border-transparent text-[11px] font-bold cursor-pointer ${GREYED}`}
+                          >
+                            {st.forwarded
+                              ? `✓ With ${c.assignedStation ? formatStation(c.assignedStation).short : "CCPO"}`
+                              : "Forward to CCPO"}
+                          </button>
+                        );
+                      })()}
                       <Link
                         href={`/case-status?id=${c.docId}`}
                         className="px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#1967D2] text-[11px] font-bold"
@@ -1363,75 +1710,197 @@ export default function BarangayWorkspace({ mode = "worker" }) {
 
       {activeView === "announcements" && (
         <div className="grid lg:grid-cols-2 gap-6">
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs">
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 shadow-xs">
             <h2 className="font-head font-extrabold text-base text-[#0B2240] mb-1">
               Publish {brgyLabel} Advisory
             </h2>
             <p className="text-xs text-slate-500 mb-4">
-              Broadcast missing-person alerts and community safety announcements to residents in{" "}
-              {brgyLabel} and neighboring Cebu City barangays.
+              Send a missing-person or safety advisory to the barangays you choose. Citizens whose home
+              barangay is on the list see it in their Alerts.
             </p>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!announcementTitle.trim() || !announcementBody.trim()) return;
-                setAnnouncements((prev) => [
-                  {
-                    id: `ann-${Date.now()}`,
-                    title: announcementTitle.trim(),
-                    body: announcementBody.trim(),
-                    time: `Just now · Broadcast to ${brgyLabel} & 5 km radius`,
-                    priority: "High Priority",
+                if (!announcementTitle.trim() || !announcementBody.trim()) {
+                  showNotification("Add a headline and details for the announcement.");
+                  return;
+                }
+                if (!announcementTargets.length) {
+                  showNotification("Choose at least one barangay to receive the announcement.");
+                  return;
+                }
+                const targets = [...announcementTargets];
+                askConfirm({
+                  title: "Publish this announcement?",
+                  body: (
+                    <>
+                      <p className="font-bold text-[#0B2240]">{announcementTitle.trim()}</p>
+                      <p className="whitespace-pre-line">{announcementBody.trim()}</p>
+                      <p>
+                        <strong>Priority:</strong> {announcementPriority} ·{" "}
+                        <strong>
+                          Sent to {targets.length} barangay{targets.length === 1 ? "" : "s"}:
+                        </strong>{" "}
+                        {targets.join(", ")}
+                      </p>
+                    </>
+                  ),
+                  confirmLabel: "Publish announcement",
+                  tone: "primary",
+                  run: async () => {
+                    await publishAnnouncement(
+                      {
+                        title: announcementTitle,
+                        body: announcementBody,
+                        priority: announcementPriority,
+                        targetBarangays: targets,
+                        sourceBarangay: assignedBarangay,
+                      },
+                      actor
+                    );
+                    setAnnouncementTitle("");
+                    setAnnouncementBody("");
                   },
-                  ...prev,
-                ]);
-                setAnnouncementTitle("");
-                setAnnouncementBody("");
-                showNotification("Community advisory published and broadcast to nearby citizens!");
+                  success: `Announcement published to ${targets.length} barangay${
+                    targets.length === 1 ? "" : "s"
+                  }.`,
+                });
               }}
               className="space-y-3 text-xs"
             >
               <div>
-                <label className="block font-bold text-slate-700 mb-1">Advisory Headline</label>
+                <label htmlFor="ann-title" className="block font-bold text-slate-700 mb-1">
+                  Advisory Headline
+                </label>
                 <input
+                  id="ann-title"
                   type="text"
                   value={announcementTitle}
+                  maxLength={120}
                   onChange={(e) => setAnnouncementTitle(e.target.value)}
                   placeholder={`e.g. Urgent Sighting Request — ${brgyLabel}`}
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs focus:outline-none focus:border-[#1967D2]"
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-base sm:text-xs focus:outline-none focus:border-[#1967D2]"
                   required
                 />
               </div>
               <div>
-                <label className="block font-bold text-slate-700 mb-1">
+                <label htmlFor="ann-body" className="block font-bold text-slate-700 mb-1">
                   Advisory Details &amp; Contact Instructions
                 </label>
                 <textarea
+                  id="ann-body"
                   rows={4}
+                  maxLength={1500}
                   value={announcementBody}
                   onChange={(e) => setAnnouncementBody(e.target.value)}
                   placeholder="Provide last seen location, clothing description, and Barangay Desk hotline..."
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs focus:outline-none focus:border-[#1967D2]"
+                  className="w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-base sm:text-xs focus:outline-none focus:border-[#1967D2]"
                   required
                 />
               </div>
+              <div>
+                <label htmlFor="ann-priority" className="block font-bold text-slate-700 mb-1">
+                  Priority
+                </label>
+                <select
+                  id="ann-priority"
+                  value={announcementPriority}
+                  onChange={(e) => setAnnouncementPriority(e.target.value)}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-base sm:text-xs"
+                >
+                  <option value="Normal">Normal</option>
+                  <option value="High Priority">High Priority</option>
+                  <option value="Urgent">Urgent</option>
+                </select>
+              </div>
+              <div>
+                <span className="block font-bold text-slate-700 mb-1">
+                  Send to barangays ({announcementTargets.length})
+                </span>
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {announcementTargets.length === 0 && (
+                    <span className="text-[11px] text-rose-600">No barangay selected yet.</span>
+                  )}
+                  {announcementTargets.map((b) => (
+                    <span
+                      key={b}
+                      className="inline-flex items-center gap-1 rounded-full bg-blue-50 border border-blue-200 text-[#1967D2] text-[11px] font-bold pl-2.5 pr-1 py-0.5"
+                    >
+                      {b}
+                      <button
+                        type="button"
+                        aria-label={`Remove ${b}`}
+                        onClick={() => setAnnouncementTargets((t) => t.filter((x) => x !== b))}
+                        className="w-5 h-5 rounded-full hover:bg-blue-100 cursor-pointer"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <BarangaySelect
+                  value={targetQuery}
+                  placeholder="Add a barangay…"
+                  onChange={setTargetQuery}
+                  onSelect={(b) => {
+                    const match = CEBU_CITY_BARANGAYS.find(
+                      (x) => x.toLowerCase() === String(b).toLowerCase()
+                    );
+                    if (match) {
+                      setAnnouncementTargets((t) => (t.includes(match) ? t : [...t, match]));
+                    }
+                    setTargetQuery("");
+                  }}
+                />
+                <div className="flex flex-wrap gap-2 mt-2">
+                  {assignedBarangay && !announcementTargets.includes(assignedBarangay) && (
+                    <button
+                      type="button"
+                      onClick={() => setAnnouncementTargets((t) => [...t, assignedBarangay])}
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer"
+                    >
+                      + My barangay
+                    </button>
+                  )}
+                  {stationBarangays.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAnnouncementTargets((t) => [...new Set([...t, ...stationBarangays])])
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-bold text-slate-700 cursor-pointer"
+                    >
+                      + All {myStation?.station.short} barangays ({stationBarangays.length})
+                    </button>
+                  )}
+                  {announcementTargets.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setAnnouncementTargets([])}
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-bold text-slate-500 hover:text-rose-600 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
               <button
                 type="submit"
-                className="w-full py-3 rounded-xl bg-[#1967D2] hover:bg-[#1454B0] text-white font-bold text-xs shadow-xs cursor-pointer transition-colors"
+                disabled={busy || !live}
+                className={`w-full py-3 rounded-xl bg-[#1967D2] hover:bg-[#1454B0] text-white font-bold text-xs shadow-xs cursor-pointer transition-colors ${GREYED}`}
               >
-                📢 Broadcast Community Announcement
+                📢 Review &amp; Publish Announcement
               </button>
             </form>
           </div>
 
           <div className="space-y-3">
             <div className="text-xs font-extrabold uppercase tracking-wider text-slate-400">
-              Active Barangay Advisories ({announcements.length})
+              Published by {brgyLabel} ({announcements.length})
             </div>
             {announcements.length === 0 ? (
               <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-xs text-slate-500 shadow-xs">
-                No advisories published in this session yet. Use the form on the left to broadcast an
-                announcement for {brgyLabel}.
+                No announcements published yet. Use the form to send one to your chosen barangays.
               </div>
             ) : (
               announcements.map((a) => (
@@ -1440,13 +1909,47 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                   className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-2"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-blue-50 text-[#1967D2]">
-                      {a.priority}
+                    <span
+                      className={`text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full ${
+                        a.priority === "Urgent"
+                          ? "bg-rose-50 text-rose-700"
+                          : a.priority === "High Priority"
+                          ? "bg-amber-50 text-amber-700"
+                          : "bg-blue-50 text-[#1967D2]"
+                      }`}
+                    >
+                      {a.priority || "Normal"}
                     </span>
-                    <span className="text-[11px] text-slate-400">{a.time}</span>
+                    <span className="text-[11px] text-slate-400">
+                      {a.createdAt ? a.createdAt.toLocaleString() : "Just now"}
+                    </span>
                   </div>
-                  <div className="font-bold text-sm text-[#0B2240]">{a.title}</div>
-                  <p className="text-xs text-slate-600 leading-relaxed">{a.body}</p>
+                  <div className="font-bold text-sm text-[#0B2240] break-words">{a.title}</div>
+                  <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-line break-words">
+                    {a.body}
+                  </p>
+                  <div className="text-[11px] text-slate-500">
+                    Sent to: {(a.targetBarangays || []).join(", ")}
+                  </div>
+                  {isAdminPortal && isBarangayAdmin && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        askConfirm({
+                          title: "Delete this announcement?",
+                          body: <p>Citizens will no longer see &ldquo;{a.title}&rdquo;.</p>,
+                          confirmLabel: "Delete announcement",
+                          tone: "danger",
+                          run: () => deleteAnnouncement(a.id),
+                          success: "Announcement deleted.",
+                        })
+                      }
+                      className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                    >
+                      Delete
+                    </button>
+                  )}
                 </div>
               ))
             )}
