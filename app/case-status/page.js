@@ -3,7 +3,8 @@
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import DashboardShell from "@/components/DashboardShell";
+import RoleShell from "@/components/RoleShell";
+import { portalOf } from "@/lib/portalLinks";
 import { Card } from "@/components/ui/Card";
 import Button from "@/components/ui/Button";
 import { useAuth } from "@/components/AuthProvider";
@@ -105,6 +106,7 @@ function CaseStatusInner() {
 
   const isSignedIn = Boolean(user && !user.isAnonymous);
   const isOfficial = OFFICIAL_ROLES.includes(role);
+  const portal = portalOf(role);
 
   useEffect(() => {
     if (live || !isFirebaseConfigured) return undefined;
@@ -191,7 +193,9 @@ function CaseStatusInner() {
           </p>
           <div className="flex justify-center gap-2 pt-2">
             {isSignedIn ? (
-              <Button href="/cases" variant="outline">View My Cases</Button>
+              <Button href={portal.cases.href} variant="outline">
+                View {portal.cases.label}
+              </Button>
             ) : (
               <>
                 <Button href="/sign-in" variant="primary">Sign in</Button>
@@ -308,10 +312,10 @@ function CaseStatusInner() {
     <div className="max-w-lg mx-auto">
       <div className="mb-4">
         <Link
-          href={isSignedIn ? "/cases" : "/map"}
+          href={isSignedIn ? portal.cases.href : "/map"}
           className="text-xs font-bold text-ink-500 hover:text-navy-900"
         >
-          ← Back to {isSignedIn ? "My Cases" : "Sightings Map"}
+          ← Back to {isSignedIn ? portal.cases.label : "Sightings Map"}
         </Link>
       </div>
 
@@ -477,7 +481,7 @@ function CaseStatusInner() {
         </div>
       )}
 
-      {!isOwner && !isClosed && (
+      {!isOwner && !isOfficial && !isClosed && (
         <Card className="p-4 bg-slate-50 text-xs text-ink-600 flex items-center justify-between gap-3">
           <span>Have you seen this person? Submit a verified sighting lead to help authorities.</span>
           <Button href="/report-found" variant="primary" className="!py-2 !px-3.5 !text-xs shrink-0">
@@ -628,10 +632,14 @@ function CaseStatusInner() {
 
 export default function CaseStatusPage() {
   return (
-    <DashboardShell>
+    <RoleShell
+      barangayNav="cases"
+      title="Case Details"
+      subtitle="Report timeline, AI match status and CCPO routing"
+    >
       <Suspense fallback={<div className="text-sm text-ink-500">Loading case status...</div>}>
         <CaseStatusInner />
       </Suspense>
-    </DashboardShell>
+    </RoleShell>
   );
 }

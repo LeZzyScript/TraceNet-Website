@@ -3,7 +3,8 @@
 import { Suspense, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
-import DashboardShell from "@/components/DashboardShell";
+import RoleShell from "@/components/RoleShell";
+import { portalOf } from "@/lib/portalLinks";
 import { Card } from "@/components/ui/Card";
 import Button from "@/components/ui/Button";
 import { useAuth } from "@/components/AuthProvider";
@@ -31,6 +32,7 @@ function MatchAlertInner() {
   const { live, loading, allReports, matches } = useLiveCases();
 
   const isOfficial = OFFICIAL_ROLES.includes(role);
+  const portal = portalOf(role);
 
   const liveBundle = useMemo(() => {
     if (!live || !matches.length || !user) return null;
@@ -204,7 +206,7 @@ function MatchAlertInner() {
             reports, the side-by-side comparison will appear here.
           </p>
           <div className="pt-2">
-            <Button href="/dashboard" variant="outline">
+            <Button href={portal.home} variant="outline">
               Return to Dashboard
             </Button>
           </div>
@@ -218,8 +220,8 @@ function MatchAlertInner() {
   return (
     <div className="max-w-2xl mx-auto">
       <div className="mb-4">
-        <Link href="/alerts" className="text-xs font-bold text-ink-500 hover:text-navy-900">
-          ← Back to Alerts
+        <Link href={portal.alerts.href} className="text-xs font-bold text-ink-500 hover:text-navy-900">
+          ← Back to {portal.alerts.label}
         </Link>
       </div>
 
@@ -272,7 +274,7 @@ function MatchAlertInner() {
             This candidate match has been logged under <strong>{activeTierObj.label}</strong>.
           </p>
           <div className="pt-4">
-            <Button href="/dashboard" variant="outline">
+            <Button href={portal.home} variant="outline">
               Return to Dashboard
             </Button>
           </div>
@@ -657,7 +659,11 @@ function MatchAlertInner() {
 
 export default function MatchAlertPage() {
   return (
-    <DashboardShell>
+    <RoleShell
+      barangayNav="alerts"
+      title="AI Match Comparison"
+      subtitle="80% DeepFace face + 20% description · side-by-side verification"
+    >
       <Suspense
         fallback={
           <div className="text-sm text-ink-500 text-center py-10">
@@ -667,6 +673,6 @@ export default function MatchAlertPage() {
       >
         <MatchAlertInner />
       </Suspense>
-    </DashboardShell>
+    </RoleShell>
   );
 }
