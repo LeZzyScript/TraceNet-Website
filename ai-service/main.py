@@ -239,8 +239,25 @@ def embed_photo(url: str) -> List[List[float]]:
     return result
 
 
+def detect_and_embed(path: str) -> List[Dict[str, Any]]:
+    """
+    Facenet512 embeddings for the faces DeepFace actually detects in an image file.
+    Lenient detection (enforce_detection=False) is kept so angled / low-quality photos still
+    work, but when no face is found DeepFace falls back to embedding the whole image
+    (face_confidence 0) — those are dropped, since comparing them would be meaningless.
+    """
+    reps = DeepFace.represent(img_path=path, model_name=FACE_MODEL, enforce_detection=False)
+    faces = []
+    for r in reps:
+        conf = float(r.get("face_confidence") or 0.0)
+        if conf <= 0:
+            continue
+        faces.append({"embedding": [round(float(v), 5) for v in r["embedding"]], "confidence": round(conf, 3)})
+    return faces[:3]
+
+
 def _embed_photo_uncached(url: str) -> List[List[float]]:
-    """Facenet512 embeddings for the faces in one photo (lenient detection, as before)."""
+    """Facenet512 embeddings for the detected faces in one photo."""
     path = ""
     try:
         resp = requests.get(url, timeout=10)
@@ -248,8 +265,7 @@ def _embed_photo_uncached(url: str) -> List[List[float]]:
         with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as fh:
             fh.write(resp.content)
             path = fh.name
-        reps = DeepFace.represent(img_path=path, model_name=FACE_MODEL, enforce_detection=False)
-        return [[round(float(v), 5) for v in r["embedding"]] for r in reps][:3]
+        return [f["embedding"] for f in detect_and_embed(path)]
     finally:
         if path and os.path.exists(path):
             os.remove(path)

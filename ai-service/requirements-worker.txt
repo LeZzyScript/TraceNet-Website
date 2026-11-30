@@ -1,0 +1,3 @@
+# Extra packages for the local face-data worker and accuracy test (not needed by the hosted service)
+-r requirements.txt
+firebase-admin>=6.5.0

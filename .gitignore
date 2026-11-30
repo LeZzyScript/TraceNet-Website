@@ -41,3 +41,6 @@ __pycache__/
 
 # AI service shared secret (never commit)
 ai-service-key.txt
+
+# local AI accuracy-test output
+ai-service/accuracy-results.csv
