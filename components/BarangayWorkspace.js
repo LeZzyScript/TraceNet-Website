@@ -1615,7 +1615,7 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                           </div>
                           <div className="text-[11px] text-emerald-700 mt-0.5">
                             {selectedAlertItem.match.formula ||
-                              `0.65 × ${selectedAlertItem.match.facialScore ?? 0}% (Face) + 0.20 × ${selectedAlertItem.match.physicalScore ?? selectedAlertItem.match.textScore ?? 0}% (Physical) + 0.15 × ${selectedAlertItem.match.contextScore ?? 0}% (Context)`}
+                              `0.80 × ${selectedAlertItem.match.facialScore ?? 0}% (Face) + 0.20 × ${selectedAlertItem.match.textScore ?? 0}% (Description)`}
                           </div>
                         </div>
                       </div>

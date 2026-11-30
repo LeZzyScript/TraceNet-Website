@@ -5,7 +5,7 @@ const EMBED_TIMEOUT_MS = Number(process.env.AI_EMBED_TIMEOUT_MS) || 45000;
 
 /**
  * Proxy to the AI service's POST /embed. Returns the `faceData` object to store on a report
- * (DeepFace ArcFace + Facenet512 embeddings, detector used, gender estimate), or
+ * (DeepFace Facenet512 embeddings), or
  * { status: "unavailable" } when the AI service isn't configured or reachable.
  */
 export async function POST(request) {

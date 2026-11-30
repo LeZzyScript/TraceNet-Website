@@ -284,7 +284,7 @@ function CCPOAlertsInner() {
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-emerald-900 font-extrabold text-xs sm:text-sm">
-                        Gated AI Candidate Match (65/20/15)
+                        AI Candidate Match (80% Face + 20% Description)
                       </span>
                       <span
                         className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${
@@ -303,7 +303,7 @@ function CCPOAlertsInner() {
                     </div>
                     <div className="text-[11px] text-emerald-700 mt-0.5">
                       {activeItem.match.formula ||
-                        `0.65 × ${activeItem.match.facialScore ?? 0}% (Face) + 0.20 × ${activeItem.match.physicalScore ?? activeItem.match.textScore ?? 0}% (Physical) + 0.15 × ${activeItem.match.contextScore ?? 0}% (Context)`}
+                        `0.80 × ${activeItem.match.facialScore ?? 0}% (Face) + 0.20 × ${activeItem.match.textScore ?? 0}% (Description)`}
                     </div>
                   </div>
                   <div className="text-2xl font-head font-extrabold text-emerald-700">

@@ -85,9 +85,7 @@ function MatchAlertInner() {
   const facialScore = isTextOnly
     ? 0
     : liveBundle?.match?.facialScore ?? computed.facialScore ?? 0;
-  const physicalScore =
-    liveBundle?.match?.physicalScore ?? computed.physicalScore ?? liveBundle?.match?.textScore ?? 0;
-  const contextScore = liveBundle?.match?.contextScore ?? computed.contextScore ?? 0;
+  const textScore = liveBundle?.match?.textScore ?? computed.textScore ?? 0;
   const nameConflict =
     liveBundle?.match?.nameConflict === true || computed.nameConflict === true;
   const nameCheckStatus =
@@ -395,7 +393,7 @@ function MatchAlertInner() {
 
               <div>
                 <div className="flex justify-between items-center text-xs font-bold mb-1">
-                  <span className="text-navy-900">Facial Similarity — DeepFace Gate (65% weight)</span>
+                  <span className="text-navy-900">Facial Similarity — DeepFace FaceNet (80% weight)</span>
                   <span className="text-[#0E8FA3] font-mono">{facialScore.toFixed(1)}%</span>
                 </div>
                 <div className="h-2.5 rounded-full bg-slate-200 overflow-hidden">
@@ -408,26 +406,13 @@ function MatchAlertInner() {
 
               <div>
                 <div className="flex justify-between items-center text-xs font-bold mb-1">
-                  <span className="text-navy-900">Physical Attributes — Build, Hair, Marks (20% weight)</span>
-                  <span className="text-brand-600 font-mono">{physicalScore.toFixed(1)}%</span>
+                  <span className="text-navy-900">Description Similarity — spaCy NLP (20% weight)</span>
+                  <span className="text-brand-600 font-mono">{textScore.toFixed(1)}%</span>
                 </div>
                 <div className="h-2.5 rounded-full bg-slate-200 overflow-hidden">
                   <div
                     className="h-full bg-brand-600 rounded-full transition-all"
-                    style={{ width: `${Math.min(100, physicalScore)}%` }}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <div className="flex justify-between items-center text-xs font-bold mb-1">
-                  <span className="text-navy-900">Context — Distance &amp; Days Apart (15% weight)</span>
-                  <span className="text-indigo-600 font-mono">{contextScore.toFixed(1)}%</span>
-                </div>
-                <div className="h-2.5 rounded-full bg-slate-200 overflow-hidden">
-                  <div
-                    className="h-full bg-indigo-500 rounded-full transition-all"
-                    style={{ width: `${Math.min(100, contextScore)}%` }}
+                    style={{ width: `${Math.min(100, textScore)}%` }}
                   />
                 </div>
               </div>

@@ -4,7 +4,6 @@ pydantic==2.9.2
 requests==2.32.3
 numpy>=1.26.0
 deepface>=0.0.93
-spacy>=3.7.5
-retina-face>=0.0.17
-mtcnn>=0.1.1
+# DeepFace's TensorFlow backend needs tf-keras on TensorFlow 2.16+
 tf-keras>=2.16.0
+spacy>=3.7.5

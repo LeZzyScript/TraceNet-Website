@@ -5,11 +5,10 @@ import {
   rankCandidatesForReport,
   passesReviewCutoff,
   eligibleCandidates,
-  isReporterLinked,
-  FACE_MODELS,
-  FACE_WEIGHT,
-  PHYSICAL_WEIGHT,
-  CONTEXT_WEIGHT,
+  FACE_MODEL,
+  FACIAL_WEIGHT,
+  TEXT_WEIGHT,
+  SCAN_MIN_CONFIDENCE,
   TIER_HIGH_MIN,
   TIER_REVIEW_MIN,
   FISWG_TIERS,
@@ -17,8 +16,7 @@ import {
 } from "@/lib/aiMatcher";
 
 const AI_SERVICE_URL = (process.env.NEXT_PUBLIC_AI_SERVICE_URL || "").trim();
-// Pairs with stored faceData compare in milliseconds; pairs without it make the service
-// download and embed photos (several seconds on CPU), so allow a generous timeout.
+// DeepFace downloads and embeds both photos on CPU (several seconds), so allow time.
 const MATCH_TIMEOUT_MS = Number(process.env.AI_MATCH_TIMEOUT_MS) || 25000;
 
 async function tryFastApiMatch(missingReport, sightingReport) {
@@ -44,15 +42,15 @@ async function tryFastApiMatch(missingReport, sightingReport) {
 export async function GET() {
   return NextResponse.json({
     status: "ok",
-    pipeline: "Hard Filters -> DeepFace Ensemble Face Gate -> 65/20/15 Score -> Name Check -> Tiers",
+    pipeline: "Gender filter -> DeepFace FaceNet (80%) + description matching (20%) -> name check -> human review",
     aiServiceConfigured: Boolean(AI_SERVICE_URL),
-    faceModels: FACE_MODELS,
-    formula: "0.65 * Face + 0.20 * Physical + 0.15 * Context (then Name Check adjustment)",
-    weights: { face: FACE_WEIGHT, physical: PHYSICAL_WEIGHT, context: CONTEXT_WEIGHT },
-    tiers: {
+    faceModel: FACE_MODEL,
+    formula: "0.80 * Facial similarity + 0.20 * Description similarity (then name check)",
+    weights: { facial: FACIAL_WEIGHT, text: TEXT_WEIGHT },
+    review: {
       high: `>= ${TIER_HIGH_MIN}%`,
-      needs_review: `${TIER_REVIEW_MIN}% - ${TIER_HIGH_MIN - 1}%`,
-      hidden: `< ${TIER_REVIEW_MIN}%`,
+      needs_review: `${SCAN_MIN_CONFIDENCE}% - ${TIER_HIGH_MIN - 1}% (or text-only / reporter-linked)`,
+      reviewCutoffDefault: TIER_REVIEW_MIN,
     },
     fiswgTiers: FISWG_TIERS,
     fiswgFeatures: FISWG_FEATURES,
@@ -81,27 +79,17 @@ export async function POST(request) {
 
           if (!checkHardFilters(missing, sighting).passed) continue;
 
-          let result = null;
+          // The AI service supplies the DeepFace facial similarity; the combined 80/20
+          // score, name check and review rules are applied in one place (lib/aiMatcher).
+          let facialScore = null;
           if (serviceReachable) {
-            result = await tryFastApiMatch(missing, sighting);
-            if (!result) serviceReachable = false;
+            const svc = await tryFastApiMatch(missing, sighting);
+            if (!svc) serviceReachable = false;
+            else if (typeof svc.facialScore === "number" && svc.faceScored !== false) {
+              facialScore = svc.facialScore;
+            }
           }
-          if (!result) {
-            result = computeWeightedMatch(missing, sighting);
-          } else if (
-            result.rejected &&
-            result.rejectedStage === "face_gate" &&
-            isReporterLinked(missing, sighting)
-          ) {
-            // Service could not verify the faces of a pair the reporter linked in the
-            // mobile app: keep it for human review instead of dropping it.
-            result = computeWeightedMatch(missing, sighting, {
-              verified: false,
-              distance: typeof result.faceDistance === "number" ? result.faceDistance : null,
-              threshold: result.faceThreshold,
-              reason: result.rejectedReasons?.[0],
-            });
-          }
+          const result = computeWeightedMatch(missing, sighting, facialScore);
 
           if (passesReviewCutoff(result, minConfidence)) {
             matches.push({
@@ -140,20 +128,15 @@ export async function POST(request) {
       );
     }
 
-    const fastApiResult = await tryFastApiMatch(missingReport, sightingReport);
-    if (fastApiResult) {
-      return NextResponse.json({
-        success: true,
-        result: fastApiResult,
-      });
-    }
-
-    const fallbackResult = computeWeightedMatch(missingReport, sightingReport);
+    const svc = await tryFastApiMatch(missingReport, sightingReport);
+    const facialScore =
+      svc && typeof svc.facialScore === "number" && svc.faceScored !== false ? svc.facialScore : null;
+    const result = computeWeightedMatch(missingReport, sightingReport, facialScore);
     return NextResponse.json({
       success: true,
       result: {
-        ...fallbackResult,
-        engine: "nextjs-gated-65-20-15-engine",
+        ...result,
+        engine: facialScore !== null ? "fastapi-deepface-80-20" : "nextjs-80-20-text-only",
       },
     });
   } catch (err) {
