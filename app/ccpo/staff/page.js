@@ -74,7 +74,7 @@ export default function CCPOStationStaffPage() {
     }
     setBusy(true);
     try {
-      await createCcpoOfficerAccount({
+      const created = await createCcpoOfficerAccount({
         ...form,
         station: assignedStation,
         createdByUid: user?.uid,
@@ -88,7 +88,10 @@ export default function CCPOStationStaffPage() {
         badgeNumber: "",
         contactNumber: "",
       });
-      showToast(`Created officer account for ${composeFullName(form)} (${stationShort}).`);
+      showToast(
+        `Created officer account for ${composeFullName(form)} (${stationShort}).` +
+          (created.status === "pending" ? " It can sign in once the System Admin approves it." : "")
+      );
     } catch (err) {
       setError(friendlyAuthError(err));
     } finally {

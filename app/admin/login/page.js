@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import { friendlyAuthError, signInForPortal } from "@/lib/auth";
+import { useAuth } from "@/components/AuthProvider";
 
 export default function AdminLoginPage() {
   const router = useRouter();
@@ -12,6 +13,11 @@ export default function AdminLoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const { user, role, loading: authLoading } = useAuth();
+
+  useEffect(() => {
+    if (!authLoading && user && role === "admin") router.replace("/admin");
+  }, [authLoading, user, role, router]);
 
   async function handleLogin(e) {
     e.preventDefault();

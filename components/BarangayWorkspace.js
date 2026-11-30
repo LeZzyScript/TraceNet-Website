@@ -729,7 +729,8 @@ export default function BarangayWorkspace({ mode = "worker" }) {
         contactNumber: "",
       });
       showNotification(
-        `Created Barangay Worker account (${created.email}) for Brgy. ${assignedBarangay}.`
+        `Created Barangay Worker account (${created.email}) for Brgy. ${assignedBarangay}.` +
+          (created.status === "pending" ? " It can sign in once the System Admin approves it." : "")
       );
     } catch (err) {
       setStaffError(friendlyAuthError(err));

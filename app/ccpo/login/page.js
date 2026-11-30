@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/components/AuthProvider";
 import { isFirebaseConfigured } from "@/lib/firebase";
-import { friendlyAuthError, signInForPortal } from "@/lib/auth";
+import { friendlyAuthError, portalHomeForRole, signInForPortal } from "@/lib/auth";
 
 export default function CCPOLoginPage() {
   const router = useRouter();
@@ -17,10 +17,8 @@ export default function CCPOLoginPage() {
 
   useEffect(() => {
     if (authLoading || !user) return;
-    if (role === "ccpo_admin") {
-      router.replace("/ccpo/admin");
-    } else if (role === "ccpo_officer") {
-      router.replace("/ccpo/dashboard");
+    if (["ccpo_admin", "ccpo_officer", "admin"].includes(role)) {
+      router.replace(portalHomeForRole(role));
     }
   }, [authLoading, user, role, router]);
 
@@ -36,7 +34,7 @@ export default function CCPOLoginPage() {
     setSubmitting(true);
     try {
       const result = await signInForPortal(badgeEmail, password, "ccpo");
-      router.push(result.role === "ccpo_admin" ? "/ccpo/admin" : "/ccpo/dashboard");
+      router.push(portalHomeForRole(result.role));
     } catch (err) {
       setError(friendlyAuthError(err));
     } finally {

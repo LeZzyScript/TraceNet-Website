@@ -20,7 +20,7 @@ const nav = [
   {
     id: "users",
     label: "Users",
-    badge: "1,247",
+    badgeKey: "users",
     icon: (
       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
@@ -30,7 +30,7 @@ const nav = [
   {
     id: "approvals",
     label: "Account Approvals",
-    badge: "8",
+    badgeKey: "pending",
     icon: (
       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
@@ -65,11 +65,12 @@ export default function AdminShell({
   subtitle = "Platform Governance, Role-Based Access Control & RA 10173 Audit Compliance",
   activeTab = "users",
   onSelectTab,
+  counts = {},
 }) {
   const router = useRouter();
-  const { user, profile } = useAuth();
-  const adminName = user ? profile?.name || user.displayName || "Administrator" : "Adm. Rosa Flores";
-  const adminEmail = user ? user.email : "rosa@admin.gov";
+  const { configured, loading, user, profile, role } = useAuth();
+  const adminName = user ? profile?.name || user.displayName || "System Admin" : "Not signed in";
+  const adminEmail = user ? user.email : "";
   const adminInitials = adminName
     .split(/\s+/)
     .filter(Boolean)
@@ -136,9 +137,9 @@ export default function AdminShell({
                 {item.icon}
                 <span>{item.label}</span>
               </span>
-              {item.badge && (
+              {item.badgeKey && counts[item.badgeKey] > 0 && (
                 <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-white/15 text-white">
-                  {item.badge}
+                  {counts[item.badgeKey]}
                 </span>
               )}
             </button>
@@ -169,6 +170,37 @@ export default function AdminShell({
       </div>
     </>
   );
+
+  if (!configured || loading) {
+    return (
+      <div className="min-h-screen bg-[#0E2646] flex items-center justify-center text-sm text-slate-300">
+        Loading…
+      </div>
+    );
+  }
+
+  if (!user || role !== "admin") {
+    return (
+      <div className="min-h-screen bg-[#0E2646] flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 shadow-xl p-8 text-center space-y-4">
+          <div className="w-12 h-12 rounded-xl bg-rose-50 text-rose-600 mx-auto flex items-center justify-center text-xl">
+            🔒
+          </div>
+          <h1 className="text-lg font-extrabold text-[#0B2240]">System Admin Access Required</h1>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            The Admin panel manages every TraceNet account. Sign in with the System Admin account
+            (from the Admin, Barangay or CCPO login page).
+          </p>
+          <Link
+            href="/admin/login"
+            className="inline-block w-full py-3 rounded-xl bg-[#1967D2] hover:bg-[#1454B0] text-white font-bold text-xs transition-colors"
+          >
+            Go to Admin Login
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen flex bg-[#F4F7FB] text-slate-900">
@@ -214,13 +246,9 @@ export default function AdminShell({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            <Link
-              href="/admin/login"
-              className="text-xs font-semibold text-slate-600 hover:text-[#0B2240] bg-slate-100 hover:bg-slate-200/70 px-3 py-1.5 rounded-lg transition-colors"
-              title="Admin Login"
-            >
-              🔑 Login Screen
-            </Link>
+            <span className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-lg">
+              System Admin
+            </span>
           </div>
         </header>
 

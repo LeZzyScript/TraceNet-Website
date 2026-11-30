@@ -1,206 +1,432 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import AdminShell from "@/components/AdminShell";
-import { NameFields } from "@/components/ui/PersonFields";
-import { composeFullName, nameParts, validateNameParts } from "@/lib/validation";
+import ConfirmDialog from "@/components/ui/ConfirmDialog";
+import BarangaySelect from "@/components/ui/BarangaySelect";
+import { NameFields, ContactInput } from "@/components/ui/PersonFields";
+import { useAuth } from "@/components/AuthProvider";
+import { useLiveCases } from "@/lib/useLiveCases";
+import { changeCitizenPassword, friendlyAuthError, validateStrongPassword } from "@/lib/auth";
+import {
+  ROLE_GROUPS,
+  ROLE_OPTIONS,
+  savePlatformSetting,
+  setUserStatus,
+  subscribeAllUsers,
+  subscribeAuditLog,
+  subscribePlatformSettings,
+  updateUserAccount,
+} from "@/lib/adminData";
+import { CCPO_STATIONS, formatStation } from "@/lib/ccpoStations";
 
-const initialUsers = [
-  { id: 1, initials: "JD", name: "Juan dela Cruz", email: "juan@email.com", role: "Citizen", status: "Active", joined: "Jun 15" },
-  { id: 2, initials: "MR", name: "Maria Reyes", email: "m.reyes@ccpo.gov", role: "CCPO", status: "Active", joined: "Jun 10" },
-  { id: 3, initials: "JS", name: "Jose Santos", email: "jose@labangon.gov", role: "Barangay", status: "Active", joined: "May 28" },
-  { id: 4, initials: "AC", name: "Ana Cruz", email: "ana@email.com", role: "Citizen", status: "Suspended", joined: "Jun 20" },
-  { id: 5, initials: "PT", name: "Pedro Tan", email: "pedro@email.com", role: "Citizen", status: "Active", joined: "Jun 22" },
-  { id: 6, initials: "RF", name: "Rosa Flores", email: "rosa@admin.gov", role: "Admin", status: "Active", joined: "Jun 5" },
-  { id: 7, initials: "UU", name: "Unverified User", email: "new@email.com", role: "Citizen", status: "Pending", joined: "Jun 29" },
-];
+const VIEWS = ["dashboard", "users", "approvals", "edit-account", "settings", "profile"];
 
-const initialApprovals = [
-  {
-    id: "APP-01",
-    name: "Capt. Roberto Gomez",
-    email: "r.gomez@talamban.gov.ph",
-    role: "Barangay Official",
-    jurisdiction: "Brgy. Talamban",
-    submitted: "Jun 29, 2025",
-    status: "Pending",
-  },
-  {
-    id: "APP-02",
-    name: "PO3 Mark Villanueva",
-    email: "m.villanueva@ccpo.gov.ph",
-    role: "CCPO Investigator",
-    jurisdiction: "CCPO Station 4 (Mabolo)",
-    submitted: "Jun 29, 2025",
-    status: "Pending",
-  },
-  {
-    id: "APP-03",
-    name: "Sec. Lorna Bautista",
-    email: "l.bautista@pardo.gov.ph",
-    role: "Barangay Official",
-    jurisdiction: "Brgy. Pardo",
-    submitted: "Jun 28, 2025",
-    status: "Pending",
-  },
-];
+const STATUS_STYLE = {
+  active: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  pending: "bg-amber-50 text-amber-700 border-amber-200",
+  suspended: "bg-rose-50 text-rose-700 border-rose-200",
+  rejected: "bg-slate-100 text-slate-600 border-slate-200",
+};
 
-export default function AdminUsersPage() {
-  const [users, setUsers] = useState(initialUsers);
-  const [approvals, setApprovals] = useState(initialApprovals);
-  const [roleFilter, setRoleFilter] = useState("All");
-  const [statusFilter, setStatusFilter] = useState("All");
+const AUDIT_LABELS = {
+  account_suspended: "suspended",
+  account_reactivated: "reactivated",
+  account_approved: "approved",
+  account_rejected: "rejected",
+  account_edited: "edited",
+  role_changed: "changed the role of",
+  setting_changed: "changed a setting",
+};
+
+function StatusBadge({ status }) {
+  return (
+    <span
+      className={`inline-block border text-[11px] font-bold px-2.5 py-0.5 rounded-full capitalize ${
+        STATUS_STYLE[status] || STATUS_STYLE.active
+      }`}
+    >
+      ● {status}
+    </span>
+  );
+}
+
+function fmtDate(d) {
+  return d ? d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "—";
+}
+
+function timeAgo(d) {
+  if (!d) return "";
+  const mins = Math.round((Date.now() - d.getTime()) / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  const hrs = Math.round(mins / 60);
+  if (hrs < 24) return `${hrs} hr ago`;
+  return fmtDate(d);
+}
+
+function StatCard({ label, value, note, tone }) {
+  const tones = {
+    blue: "bg-blue-50/70 border-blue-200/80 text-[#1967D2]",
+    green: "bg-emerald-50/70 border-emerald-200/80 text-emerald-600",
+    red: "bg-rose-50/70 border-rose-200/80 text-rose-600",
+    amber: "bg-amber-50/70 border-amber-200/80 text-amber-600",
+  };
+  return (
+    <div className={`border rounded-2xl p-5 shadow-xs ${tones[tone]}`}>
+      <div className="text-xs font-bold text-slate-600">{label}</div>
+      <div className="text-3xl font-head font-extrabold mt-1.5">{value}</div>
+      {note && <div className="text-[11px] text-slate-500 font-medium mt-1">{note}</div>}
+    </div>
+  );
+}
+
+export default function AdminPage() {
+  const { user, profile, role } = useAuth();
+  const isAdmin = Boolean(user && role === "admin");
+  const { allReports } = useLiveCases(["admin"]);
+
+  const [activeView, setActiveView] = useState("dashboard");
+  const [users, setUsers] = useState([]);
+  const [usersLoaded, setUsersLoaded] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [auditLog, setAuditLog] = useState([]);
+  const [settings, setSettings] = useState({ requireOfficialApproval: false });
+
+  const [roleFilter, setRoleFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
-  const [activeView, setActiveView] = useState("users");
-  const [selectedUser, setSelectedUser] = useState(initialUsers[0]);
-  const [suspendReason, setSuspendReason] = useState("Repeated false / duplicate report submissions");
-  const [settings, setSettings] = useState({
-    notificationAlerts: true,
-    aiMatchAutoReview: true,
-    mandatoryAccountApproval: true,
-  });
+
+  const [editing, setEditing] = useState(null); // draft of the account being edited
+  const [confirm, setConfirm] = useState(null);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState("");
 
-  function showNotification(msg) {
+  const [profileDraft, setProfileDraft] = useState(null);
+  const [pw, setPw] = useState({ current: "", next: "", confirm: "" });
+
+  const actor = user ? { uid: user.uid, name: profile?.name || user.displayName || "System Admin" } : null;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const v = new URLSearchParams(window.location.search).get("view");
+    if (v && VIEWS.includes(v) && v !== "edit-account") setActiveView(v);
+  }, []);
+
+  useEffect(() => {
+    if (!isAdmin) return undefined;
+    const onErr = (e) =>
+      setLoadError(
+        e?.code === "permission-denied"
+          ? "Firestore denied access to the accounts list for this login."
+          : "Could not load accounts."
+      );
+    const unsubs = [
+      subscribeAllUsers((rows) => {
+        setUsers(rows);
+        setUsersLoaded(true);
+        setLoadError("");
+      }, onErr),
+      subscribeAuditLog(setAuditLog, () => setAuditLog([])),
+      subscribePlatformSettings(setSettings, () => {}),
+    ];
+    return () => unsubs.forEach((u) => u());
+  }, [isAdmin]);
+
+  useEffect(() => {
+    if (!user) return;
+    const me = users.find((u) => u.id === user.uid);
+    if (me && !profileDraft) {
+      setProfileDraft({
+        firstName: me.firstName,
+        middleName: me.middleName,
+        lastName: me.lastName,
+        contactNumber: me.contactNumber,
+      });
+    }
+  }, [users, user, profileDraft]);
+
+  function showToast(msg) {
     setToast(msg);
     setTimeout(() => setToast(""), 3500);
   }
 
-  const filtered = users.filter((u) => {
-    const matchesRole = roleFilter === "All" || u.role === roleFilter;
-    const matchesStatus = statusFilter === "All" || u.status === statusFilter;
-    const matchesSearch =
-      u.name.toLowerCase().includes(search.toLowerCase()) ||
-      u.email.toLowerCase().includes(search.toLowerCase());
-    return matchesRole && matchesStatus && matchesSearch;
-  });
+  async function run(fn, success) {
+    if (busy) return false;
+    setBusy(true);
+    try {
+      await fn();
+      showToast(success);
+      return true;
+    } catch (e) {
+      showToast(
+        e?.code === "tracenet/invalid-input"
+          ? e.message
+          : e?.code === "permission-denied"
+          ? "Firestore denied this change."
+          : friendlyAuthError(e)
+      );
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
 
-  function handleOpenEdit(user) {
-    setSelectedUser(user);
+  // ---- derived -------------------------------------------------------------
+  const counts = useMemo(() => {
+    const by = (s) => users.filter((u) => u.status === s).length;
+    return {
+      total: users.length,
+      active: by("active"),
+      suspended: by("suspended"),
+      pending: by("pending"),
+      rejected: by("rejected"),
+      groups: Object.fromEntries(
+        ROLE_GROUPS.map((g) => [g.value, users.filter((u) => u.roleGroup === g.value).length])
+      ),
+    };
+  }, [users]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return users.filter((u) => {
+      if (roleFilter !== "all" && u.roleGroup !== roleFilter) return false;
+      if (statusFilter !== "all" && u.status !== statusFilter) return false;
+      if (q && !`${u.name} ${u.email} ${u.username}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [users, roleFilter, statusFilter, search]);
+
+  const pendingAccounts = users.filter((u) => u.status === "pending");
+
+  const analytics = useMemo(() => {
+    const reports = allReports || [];
+    const now = new Date();
+    const thisMonth = reports.filter(
+      (r) =>
+        r.createdAt &&
+        r.createdAt.getMonth() === now.getMonth() &&
+        r.createdAt.getFullYear() === now.getFullYear()
+    ).length;
+    const counted = reports.filter((r) => r.status !== "dismissed");
+    const resolved = counted.filter((r) => r.status === "resolved").length;
+    const verifyTimes = reports
+      .filter((r) => r.createdAt && r.verifiedAt)
+      .map((r) => (r.verifiedAt - r.createdAt) / 60000)
+      .filter((m) => m >= 0);
+    const avgMins = verifyTimes.length
+      ? verifyTimes.reduce((a, b) => a + b, 0) / verifyTimes.length
+      : null;
+    const activeMissing = reports.filter(
+      (r) => r.type === "missing" && r.status !== "resolved" && r.status !== "dismissed"
+    );
+    return {
+      thisMonth,
+      resolutionRate: counted.length ? `${((100 * resolved) / counted.length).toFixed(1)}%` : "—",
+      avgVerify:
+        avgMins == null ? "—" : avgMins < 60 ? `${Math.round(avgMins)}m` : `${(avgMins / 60).toFixed(1)}h`,
+      activeMissing: activeMissing.length,
+      barangays: new Set(activeMissing.map((r) => r.barangay).filter(Boolean)).size,
+    };
+  }, [allReports]);
+
+  // ---- actions -------------------------------------------------------------
+  function openEdit(u) {
+    setEditing({ ...u });
     setActiveView("edit-account");
   }
 
-  function handleToggleBlock(user) {
-    setUsers((prev) =>
-      prev.map((u) => {
-        if (u.id === user.id) {
-          const next = u.status === "Suspended" ? "Active" : "Suspended";
-          showNotification(`Account ${u.name} status updated to ${next}.`);
-          return { ...u, status: next };
-        }
-        return u;
-      })
-    );
+  function askStatus(u, status) {
+    const needsReason = status === "suspended" || status === "rejected";
+    const copy = {
+      suspended: {
+        title: `Suspend ${u.name}?`,
+        body: "They are signed out right away and can't sign in to any TraceNet portal until reactivated.",
+        label: "Suspend account",
+        tone: "danger",
+      },
+      rejected: {
+        title: `Reject ${u.name}'s registration?`,
+        body: "The account stays blocked from signing in. You can approve it later if needed.",
+        label: "Reject registration",
+        tone: "danger",
+      },
+      active:
+        u.status === "pending"
+          ? {
+              title: `Approve ${u.name}?`,
+              body: `${u.roleLabel} access is granted and they can sign in right away.`,
+              label: "Approve account",
+              tone: "success",
+            }
+          : {
+              title: `Reactivate ${u.name}?`,
+              body: "They can sign in again.",
+              label: "Reactivate account",
+              tone: "success",
+            },
+    }[status];
+    setReason(needsReason ? "" : "");
+    setConfirm({ ...copy, user: u, status, needsReason });
   }
 
-  function handleApproveOfficial(id, decision) {
-    setApprovals((prev) =>
-      prev.map((a) => (a.id === id ? { ...a, status: decision } : a))
-    );
-    showNotification(`Official application ${id} marked as ${decision}.`);
+  async function runConfirm() {
+    if (!confirm) return;
+    const { user: u, status } = confirm;
+    const verb = { suspended: "suspended", rejected: "rejected", active: u.status === "pending" ? "approved" : "reactivated" }[status];
+    const ok = await run(() => setUserStatus(u, status, reason, actor), `${u.name} ${verb}.`);
+    if (ok) {
+      setConfirm(null);
+      if (editing?.id === u.id) setEditing((e) => ({ ...e, status }));
+    }
   }
+
+  async function saveEdit() {
+    const target = users.find((u) => u.id === editing.id) || editing;
+    const ok = await run(() => updateUserAccount(target, editing, actor), `Changes saved for ${editing.name}.`);
+    if (ok) setActiveView("users");
+  }
+
+  // ---- render --------------------------------------------------------------
+  const editingGroup = ROLE_OPTIONS.find((r) => r.value === editing?.role)?.group;
+  const titles = {
+    dashboard: "Admin Command Dashboard",
+    users: "User Management",
+    approvals: "Account Approvals",
+    "edit-account": `Manage Account — ${editing?.name || ""}`,
+    settings: "Reports, Analytics & Settings",
+    profile: "Admin Profile",
+  };
 
   return (
     <AdminShell
-      title={
-        activeView === "users"
-          ? "Admin Panel — User Management"
-          : activeView === "dashboard"
-          ? "Admin Command Dashboard"
-          : activeView === "approvals"
-          ? "Account Approvals"
-          : activeView === "edit-account"
-          ? `Manage Account — ${selectedUser.name}`
-          : activeView === "settings"
-          ? "Reports, Analytics & System Settings"
-          : "Admin Profile Management"
-      }
+      title={titles[activeView]}
+      subtitle="Every TraceNet account: web & mobile sign-ups, barangay staff, CCPO personnel"
       activeTab={activeView === "edit-account" ? "users" : activeView}
-      onSelectTab={(tabId) => setActiveView(tabId)}
+      onSelectTab={(id) => setActiveView(id)}
+      counts={{ users: counts.total, pending: counts.pending }}
     >
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 bg-[#0B2240] text-white text-xs font-bold px-4 py-3 rounded-xl shadow-lg border border-[#1967D2]">
-          ✓ {toast}
+        <div className="fixed bottom-20 lg:bottom-5 right-5 z-50 bg-[#0B2240] text-white text-xs font-bold px-4 py-3 rounded-xl shadow-lg border border-[#1967D2] max-w-[90vw]">
+          {toast}
         </div>
       )}
 
-      <div className="bg-white border border-slate-200/80 rounded-2xl p-2.5 mb-6 flex flex-wrap items-center gap-1.5 shadow-xs">
-        {[
-          { id: "users", label: "User Management" },
-          { id: "dashboard", label: "Command Dashboard" },
-          { id: "approvals", label: "Approvals" },
-          { id: "edit-account", label: "Edit / Suspend" },
-          { id: "settings", label: "Analytics & Settings" },
-          { id: "profile", label: "My Profile" },
-        ].map((item) => (
-          <button
-            key={item.id}
-            onClick={() => setActiveView(item.id)}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-all ${
-              activeView === item.id
-                ? "bg-[#0B2240] text-white shadow-xs"
-                : "bg-slate-100 text-slate-600 hover:bg-slate-200/70"
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
+      <ConfirmDialog
+        open={Boolean(confirm)}
+        title={confirm?.title}
+        confirmLabel={confirm?.label}
+        tone={confirm?.tone}
+        busy={busy}
+        reasonLabel={confirm?.needsReason ? "Reason (saved in the audit log)" : ""}
+        reasonRequired={confirm?.needsReason}
+        reason={reason}
+        onReasonChange={setReason}
+        onConfirm={runConfirm}
+        onCancel={() => setConfirm(null)}
+      >
+        <p>{confirm?.body}</p>
+        {confirm?.user && (
+          <p className="text-slate-400">
+            {confirm.user.email} · {confirm.user.roleLabel}
+          </p>
+        )}
+      </ConfirmDialog>
+
+      {loadError && (
+        <div className="mb-5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-700">
+          {loadError}
+        </div>
+      )}
+
+      {activeView === "dashboard" && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <StatCard label="Registered Users" value={counts.total} tone="blue" note="All roles, web + mobile" />
+            <StatCard label="Active" value={counts.active} tone="green" note="Can sign in" />
+            <StatCard label="Suspended" value={counts.suspended} tone="red" note="Blocked by admin" />
+            <StatCard label="Pending Approval" value={counts.pending} tone="amber" note="New Barangay / CCPO staff" />
+          </div>
+
+          {counts.pending > 0 && (
+            <button
+              type="button"
+              onClick={() => setActiveView("approvals")}
+              className="w-full text-left rounded-2xl border border-amber-300 bg-amber-50 px-5 py-3.5 text-xs font-bold text-amber-800 cursor-pointer hover:bg-amber-100"
+            >
+              ⏳ {counts.pending} account{counts.pending === 1 ? "" : "s"} waiting for approval → Review
+            </button>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs">
+              <h3 className="text-sm font-extrabold text-[#0B2240] mb-3">Accounts by role</h3>
+              <div className="space-y-2.5 text-xs">
+                {ROLE_GROUPS.map((g) => (
+                  <button
+                    key={g.value}
+                    type="button"
+                    onClick={() => {
+                      setRoleFilter(g.value);
+                      setStatusFilter("all");
+                      setActiveView("users");
+                    }}
+                    className="w-full flex items-center justify-between rounded-xl bg-slate-50 border border-slate-200/70 px-3.5 py-2.5 hover:border-[#1967D2] cursor-pointer"
+                  >
+                    <span className="font-bold text-slate-700">{g.label}</span>
+                    <span className="font-extrabold text-[#1967D2]">{counts.groups[g.value] || 0}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-2 text-center">
+                <div className="rounded-xl bg-rose-50 border border-rose-200 p-3">
+                  <div className="text-xl font-extrabold text-rose-600">{analytics.activeMissing}</div>
+                  <div className="text-[10px] font-bold text-slate-500">Active missing cases</div>
+                </div>
+                <div className="rounded-xl bg-blue-50 border border-blue-200 p-3">
+                  <div className="text-xl font-extrabold text-[#1967D2]">{analytics.barangays}</div>
+                  <div className="text-[10px] font-bold text-slate-500">Barangays affected</div>
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs">
+              <h3 className="text-sm font-extrabold text-[#0B2240] mb-3">Recent admin activity (audit log)</h3>
+              {auditLog.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  No admin actions yet. Approvals, suspensions, edits and setting changes are logged here.
+                </p>
+              ) : (
+                <div className="space-y-2 text-xs">
+                  {auditLog.map((a) => (
+                    <div
+                      key={a.id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 p-3 rounded-xl bg-slate-50 border border-slate-200/60"
+                    >
+                      <span className="text-slate-800">
+                        <strong>{a.actorName || "Admin"}</strong> {AUDIT_LABELS[a.action] || a.action}{" "}
+                        {a.targetName && <strong>{a.targetName}</strong>}
+                        {a.detail ? ` (${a.detail})` : ""}
+                        {a.reason ? <span className="text-slate-500"> — {a.reason}</span> : null}
+                      </span>
+                      <span className="text-slate-400 font-mono shrink-0">{timeAgo(a.at)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {activeView === "users" && (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-            <div className="bg-blue-50/70 border border-blue-200/80 rounded-2xl p-5 shadow-xs">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold text-slate-600">Total Users</span>
-                <span className="w-8 h-8 rounded-xl bg-blue-100 text-[#1967D2] flex items-center justify-center text-sm">
-                  👥
-                </span>
-              </div>
-              <div className="text-3xl font-head font-extrabold text-[#1967D2]">1,247</div>
-              <div className="text-[11px] text-slate-500 font-medium mt-1">
-                Registered citizens &amp; officials
-              </div>
-            </div>
-
-            <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-2xl p-5 shadow-xs">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold text-slate-600">Active</span>
-                <span className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-sm">
-                  ✓
-                </span>
-              </div>
-              <div className="text-3xl font-head font-extrabold text-emerald-600">1,185</div>
-              <div className="text-[11px] text-slate-500 font-medium mt-1">
-                95.0% platform compliance
-              </div>
-            </div>
-
-            <div className="bg-rose-50/70 border border-rose-200/80 rounded-2xl p-5 shadow-xs">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold text-slate-600">Suspended</span>
-                <span className="w-8 h-8 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center text-sm">
-                  🚫
-                </span>
-              </div>
-              <div className="text-3xl font-head font-extrabold text-rose-600">62</div>
-              <div className="text-[11px] text-slate-500 font-medium mt-1">
-                Policy &amp; false-report blocks
-              </div>
-            </div>
-
-            <div className="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-5 shadow-xs">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold text-slate-600">Pending</span>
-                <span className="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center text-sm">
-                  ⏳
-                </span>
-              </div>
-              <div className="text-3xl font-head font-extrabold text-amber-600">8</div>
-              <div className="text-[11px] text-slate-500 font-medium mt-1">
-                Awaiting credential check
-              </div>
-            </div>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+            <StatCard label="Total Users" value={counts.total} tone="blue" />
+            <StatCard label="Active" value={counts.active} tone="green" />
+            <StatCard label="Suspended" value={counts.suspended} tone="red" />
+            <StatCard label="Pending" value={counts.pending} tone="amber" />
           </div>
 
           <div className="bg-white border border-slate-200/80 rounded-2xl p-4 mb-5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-xs">
@@ -208,44 +434,39 @@ export default function AdminUsersPage() {
               <select
                 value={roleFilter}
                 onChange={(e) => setRoleFilter(e.target.value)}
-                className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-700 font-bold focus:bg-white focus:outline-none focus:border-[#1967D2]"
+                className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-base sm:text-xs text-slate-700 font-bold focus:outline-none focus:border-[#1967D2]"
               >
-                <option value="All">Role: All ▾</option>
-                <option value="Citizen">Role: Citizen</option>
-                <option value="CCPO">Role: CCPO</option>
-                <option value="Barangay">Role: Barangay</option>
-                <option value="Admin">Role: Admin</option>
+                <option value="all">Role: All</option>
+                {ROLE_GROUPS.map((g) => (
+                  <option key={g.value} value={g.value}>
+                    Role: {g.label}
+                  </option>
+                ))}
               </select>
-
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-700 font-bold focus:bg-white focus:outline-none focus:border-[#1967D2]"
+                className="bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2 text-base sm:text-xs text-slate-700 font-bold focus:outline-none focus:border-[#1967D2]"
               >
-                <option value="All">Status: All ▾</option>
-                <option value="Active">Status: Active</option>
-                <option value="Suspended">Status: Suspended</option>
-                <option value="Pending">Status: Pending</option>
+                <option value="all">Status: All</option>
+                <option value="active">Status: Active</option>
+                <option value="pending">Status: Pending</option>
+                <option value="suspended">Status: Suspended</option>
+                <option value="rejected">Status: Rejected</option>
               </select>
             </div>
-
-            <div className="relative w-full sm:w-72">
-              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs">
-                🔍
-              </span>
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search name / email..."
-                className="w-full pl-9 pr-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#1967D2]"
-              />
-            </div>
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="🔍 Search name / email..."
+              className="w-full sm:w-72 px-3.5 py-2 text-base sm:text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#1967D2]"
+            />
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full text-left border-collapse min-w-[760px]">
                 <thead>
                   <tr className="bg-[#0B2240] text-white text-[11px] font-bold uppercase tracking-wider">
                     <th className="py-3.5 px-5">Name</th>
@@ -257,64 +478,89 @@ export default function AdminUsersPage() {
                   </tr>
                 </thead>
                 <tbody className="text-xs divide-y divide-slate-100">
-                  {filtered.map((u, idx) => (
-                    <tr
-                      key={u.id}
-                      className={`${
-                        idx % 2 === 1 ? "bg-slate-50/50" : "bg-white"
-                      } hover:bg-blue-50/40 transition-colors`}
-                    >
-                      <td className="py-3.5 px-5">
-                        <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center font-extrabold text-[11px] text-[#0B2240] shrink-0">
-                            {u.initials}
-                          </div>
-                          <span className="font-bold text-[#0B2240]">{u.name}</span>
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-5 font-mono text-slate-500">{u.email}</td>
-                      <td className="py-3.5 px-5">
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 font-bold text-[11px]">
-                          {u.role}
-                        </span>
-                      </td>
-                      <td className="py-3.5 px-5">
-                        {u.status === "Active" && (
-                          <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold px-2.5 py-1 rounded-full">
-                            ● Active
-                          </span>
-                        )}
-                        {u.status === "Suspended" && (
-                          <span className="bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold px-2.5 py-1 rounded-full">
-                            ● Suspended
-                          </span>
-                        )}
-                        {u.status === "Pending" && (
-                          <span className="bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-bold px-2.5 py-1 rounded-full">
-                            ● Pending
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3.5 px-5 text-slate-500 font-medium">{u.joined}</td>
-                      <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                        <button
-                          onClick={() => handleOpenEdit(u)}
-                          className="text-xs font-bold text-[#1967D2] hover:underline cursor-pointer"
-                        >
-                          Edit
-                        </button>
-                        <span className="text-slate-300 mx-2">|</span>
-                        <button
-                          onClick={() => handleToggleBlock(u)}
-                          className={`text-xs font-bold hover:underline cursor-pointer ${
-                            u.status === "Suspended" ? "text-emerald-600" : "text-rose-600"
-                          }`}
-                        >
-                          {u.status === "Suspended" ? "Unblock" : "Block"}
-                        </button>
+                  {filtered.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-slate-500">
+                        {usersLoaded ? "No accounts match these filters." : "Loading accounts…"}
                       </td>
                     </tr>
-                  ))}
+                  )}
+                  {filtered.map((u, idx) => {
+                    const isMe = u.id === user?.uid;
+                    return (
+                      <tr key={u.id} className={`${idx % 2 ? "bg-slate-50/50" : "bg-white"} hover:bg-blue-50/40`}>
+                        <td className="py-3 px-5">
+                          <div className="flex items-center gap-3">
+                            <div className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center font-extrabold text-[11px] text-[#0B2240] shrink-0">
+                              {u.initials}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-bold text-[#0B2240]">
+                                {u.name} {isMe && <span className="text-[10px] text-slate-400">(you)</span>}
+                              </div>
+                              <div className="text-[10px] text-slate-400">{u.source}</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3 px-5 font-mono text-slate-500">{u.email || "—"}</td>
+                        <td className="py-3 px-5">
+                          <span className="inline-flex px-2.5 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 font-bold text-[11px]">
+                            {u.roleLabel}
+                          </span>
+                          <div className="text-[10px] text-slate-400 mt-0.5">
+                            {u.roleGroup === "ccpo"
+                              ? formatStation(u.station, "").label
+                              : u.barangay
+                              ? `Brgy. ${u.barangay}`
+                              : ""}
+                          </div>
+                        </td>
+                        <td className="py-3 px-5">
+                          <StatusBadge status={u.status} />
+                        </td>
+                        <td className="py-3 px-5 text-slate-500">{fmtDate(u.createdAt)}</td>
+                        <td className="py-3 px-5 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => openEdit(u)}
+                            className="text-xs font-bold text-[#1967D2] hover:underline cursor-pointer"
+                          >
+                            Edit
+                          </button>
+                          {!isMe && (
+                            <>
+                              <span className="text-slate-300 mx-2">|</span>
+                              {u.status === "pending" ? (
+                                <button
+                                  type="button"
+                                  onClick={() => askStatus(u, "active")}
+                                  className="text-xs font-bold text-emerald-600 hover:underline cursor-pointer"
+                                >
+                                  Approve
+                                </button>
+                              ) : u.status === "active" ? (
+                                <button
+                                  type="button"
+                                  onClick={() => askStatus(u, "suspended")}
+                                  className="text-xs font-bold text-rose-600 hover:underline cursor-pointer"
+                                >
+                                  Suspend
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => askStatus(u, "active")}
+                                  className="text-xs font-bold text-emerald-600 hover:underline cursor-pointer"
+                                >
+                                  Reactivate
+                                </button>
+                              )}
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -322,317 +568,333 @@ export default function AdminUsersPage() {
         </>
       )}
 
-      {activeView === "dashboard" && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs">
-              <div className="text-xs font-semibold text-slate-500">Total Registered Users</div>
-              <div className="text-3xl font-head font-extrabold text-[#1967D2] mt-2">1,247</div>
-              <div className="text-[11px] text-emerald-600 font-bold mt-2">▲ +34 this week</div>
-            </div>
-            <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs">
-              <div className="text-xs font-semibold text-slate-500">Pending Approvals</div>
-              <div className="text-3xl font-head font-extrabold text-amber-600 mt-2">8</div>
-              <div className="text-[11px] text-amber-600 font-bold mt-2">Barangay &amp; CCPO</div>
-            </div>
-            <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs">
-              <div className="text-xs font-semibold text-slate-500">Active Missing Cases</div>
-              <div className="text-3xl font-head font-extrabold text-rose-600 mt-2">48</div>
-              <div className="text-[11px] text-slate-500 font-bold mt-2">Across 23 Barangays</div>
-            </div>
-            <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs">
-              <div className="text-xs font-semibold text-slate-500">System Uptime</div>
-              <div className="text-3xl font-head font-extrabold text-emerald-600 mt-2">99.8%</div>
-              <div className="text-[11px] text-emerald-600 font-bold mt-2">AI &amp; GIS Online</div>
-            </div>
-          </div>
-
-          <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs">
-            <h3 className="text-sm font-extrabold text-[#0B2240] mb-4">
-              Recent Audit Log Entries (RA 10173 Compliance)
-            </h3>
-            <div className="space-y-3 text-xs">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 p-3.5 rounded-xl bg-slate-50 border border-slate-200/60">
-                <span className="font-semibold text-slate-800">
-                  Adm. Rosa Flores approved Brgy. Labangon Official Jose Santos
-                </span>
-                <span className="text-slate-400 font-mono">10 mins ago</span>
-              </div>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 p-3.5 rounded-xl bg-slate-50 border border-slate-200/60">
-                <span className="font-semibold text-slate-800">
-                  Ofcr. Maria Reyes confirmed AI Match (87%) on Case #2038
-                </span>
-                <span className="text-slate-400 font-mono">1 hr ago</span>
-              </div>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 p-3.5 rounded-xl bg-slate-50 border border-slate-200/60">
-                <span className="font-semibold text-slate-800">
-                  Account Ana Cruz suspended (Reason: False report violation)
-                </span>
-                <span className="text-slate-400 font-mono">Yesterday</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
       {activeView === "approvals" && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-6 space-y-5 shadow-xs">
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 space-y-5 shadow-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100">
             <div>
-              <h3 className="text-base font-head font-extrabold text-[#0B2240]">
-                Pending Official Account Registrations
-              </h3>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Verify Barangay &amp; CCPO credentials before granting portal access
+              <h3 className="text-base font-head font-extrabold text-[#0B2240]">Accounts awaiting approval</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {settings.requireOfficialApproval
+                  ? "Mandatory approval is ON: new Barangay workers and CCPO officers can't sign in until approved here."
+                  : "Mandatory approval is OFF, so new staff accounts are active right away. Turn it on in Settings."}
               </p>
             </div>
             <span className="bg-amber-50 text-amber-700 border border-amber-200 text-xs font-bold px-3.5 py-1 rounded-full w-fit">
-              {approvals.filter((a) => a.status === "Pending").length} Pending Review
+              {pendingAccounts.length} pending
             </span>
           </div>
 
-          <div className="space-y-3">
-            {approvals.map((app) => (
-              <div
-                key={app.id}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl border border-slate-200/80 bg-slate-50/70"
-              >
-                <div>
-                  <div className="font-bold text-sm text-[#0B2240]">
-                    {app.name}{" "}
-                    <span className="text-slate-400 font-mono text-xs font-normal">
-                      ({app.email})
-                    </span>
+          {pendingAccounts.length === 0 ? (
+            <p className="text-xs text-slate-500 text-center py-6">No accounts are waiting for approval.</p>
+          ) : (
+            <div className="space-y-3">
+              {pendingAccounts.map((u) => (
+                <div
+                  key={u.id}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl border border-slate-200/80 bg-slate-50/70"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-sm text-[#0B2240]">
+                      {u.name} <span className="text-slate-400 font-mono text-xs font-normal">({u.email})</span>
+                    </div>
+                    <div className="text-xs text-slate-500 mt-1">
+                      {u.roleLabel}
+                      {u.roleGroup === "ccpo" && u.station ? ` · ${formatStation(u.station).label}` : ""}
+                      {u.barangay ? ` · Brgy. ${u.barangay}` : ""} · {u.source} · {fmtDate(u.createdAt)}
+                    </div>
                   </div>
-                  <div className="text-xs text-slate-500 mt-1">
-                    Role: <span className="font-bold text-slate-700">{app.role}</span> · Jurisdiction:{" "}
-                    <span className="font-bold text-slate-700">{app.jurisdiction}</span> · Submitted:{" "}
-                    {app.submitted}
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => askStatus(u, "active")}
+                      className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs px-4 py-2 rounded-xl cursor-pointer"
+                    >
+                      ✓ Approve
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => askStatus(u, "rejected")}
+                      className="bg-white hover:bg-rose-50 disabled:opacity-50 text-rose-600 border border-rose-200 font-bold text-xs px-4 py-2 rounded-xl cursor-pointer"
+                    >
+                      ✕ Reject
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-2.5">
-                  {app.status === "Pending" ? (
-                    <>
-                      <button
-                        onClick={() => handleApproveOfficial(app.id, "Approved")}
-                        className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2 rounded-xl shadow-xs cursor-pointer"
-                      >
-                        ✓ Approve
-                      </button>
-                      <button
-                        onClick={() => handleApproveOfficial(app.id, "Rejected")}
-                        className="bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs px-4 py-2 rounded-xl shadow-xs cursor-pointer"
-                      >
-                        ✕ Reject
-                      </button>
-                    </>
-                  ) : (
-                    <span className="text-xs font-extrabold px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      {app.status}
-                    </span>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
-      {activeView === "edit-account" && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-6 sm:p-8 max-w-xl space-y-5 shadow-xs">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-            <div>
-              <h3 className="text-base font-head font-extrabold text-[#0B2240]">
-                Manage Account — {selectedUser.name}
-              </h3>
-              <p className="text-xs text-slate-400 font-mono mt-0.5">{selectedUser.email}</p>
+      {activeView === "edit-account" && !editing && (
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-xs text-slate-500 shadow-xs">
+          Pick an account in User Management and press <strong>Edit</strong>.
+        </div>
+      )}
+
+      {activeView === "edit-account" && editing && (
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-8 max-w-2xl space-y-5 shadow-xs">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+            <div className="min-w-0">
+              <h3 className="text-base font-head font-extrabold text-[#0B2240]">{editing.name}</h3>
+              <p className="text-xs text-slate-400 font-mono mt-0.5 break-all">{editing.email}</p>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                {editing.source} · joined {fmtDate(editing.createdAt)}
+              </p>
             </div>
-            <span className="bg-blue-50 text-[#1967D2] border border-blue-200 text-xs font-bold px-3 py-1 rounded-full">
-              {selectedUser.role}
-            </span>
+            <StatusBadge status={users.find((u) => u.id === editing.id)?.status || editing.status} />
           </div>
+
+          {editing.statusReason && editing.status !== "active" && (
+            <p className="text-xs text-rose-600">Reason: {editing.statusReason}</p>
+          )}
+
+          <NameFields
+            idPrefix="admin-edit"
+            variant="portal"
+            value={editing}
+            onChange={(parts) => setEditing((e) => ({ ...e, ...parts }))}
+          />
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-            <div className="sm:col-span-2">
-              <NameFields
-                idPrefix="admin-user"
-                variant="portal"
-                value={nameParts(selectedUser)}
-                onChange={(parts) =>
-                  setSelectedUser((prev) => ({ ...prev, ...parts, name: composeFullName(parts) }))
-                }
-              />
-            </div>
+            <ContactInput
+              id="admin-edit-contact"
+              variant="portal"
+              value={editing.contactNumber}
+              onChange={(v) => setEditing((e) => ({ ...e, contactNumber: v }))}
+            />
             <div>
-              <label className="block font-bold text-slate-700 mb-1.5">Assigned Role</label>
+              <label className="block font-bold text-slate-700 mb-1.5">Assigned role</label>
               <select
-                value={selectedUser.role}
-                onChange={(e) => setSelectedUser({ ...selectedUser, role: e.target.value })}
-                className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:outline-none focus:border-[#1967D2]"
+                value={editing.role}
+                disabled={editing.id === user?.uid}
+                onChange={(e) => setEditing((d) => ({ ...d, role: e.target.value }))}
+                className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl bg-slate-50 text-base sm:text-xs disabled:opacity-60"
               >
-                <option value="Citizen">Citizen</option>
-                <option value="Barangay">Barangay</option>
-                <option value="CCPO">CCPO</option>
-                <option value="Admin">Admin</option>
+                {ROLE_OPTIONS.map((r) => (
+                  <option key={r.value} value={r.value}>
+                    {r.label}
+                  </option>
+                ))}
               </select>
             </div>
+            {(editingGroup === "barangay" || editingGroup === "citizen") && (
+              <div className="sm:col-span-2">
+                <label className="block font-bold text-slate-700 mb-1.5">
+                  {editingGroup === "barangay" ? "Assigned barangay" : "Home barangay"}
+                </label>
+                <BarangaySelect
+                  value={editing.barangay}
+                  onChange={(v) => setEditing((d) => ({ ...d, barangay: v }))}
+                  className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl bg-slate-50 text-base sm:text-xs"
+                />
+              </div>
+            )}
+            {editingGroup === "ccpo" && (
+              <div className="sm:col-span-2">
+                <label className="block font-bold text-slate-700 mb-1.5">Assigned station</label>
+                <select
+                  value={formatStation(editing.station, "").label}
+                  onChange={(e) => setEditing((d) => ({ ...d, station: e.target.value }))}
+                  className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl bg-slate-50 text-base sm:text-xs"
+                >
+                  <option value="">Choose a station…</option>
+                  {CCPO_STATIONS.map((s) => (
+                    <option key={s.number} value={s.label}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1.5">
-              Suspension / Action Reason (Logged in Audit Trail)
-            </label>
-            <textarea
-              rows={3}
-              value={suspendReason}
-              onChange={(e) => setSuspendReason(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-xs border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:outline-none focus:border-[#1967D2]"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 pt-2">
+          <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-100">
             <button
-              onClick={() => {
-                const nameError = validateNameParts(nameParts(selectedUser));
-                if (nameError) {
-                  showNotification(nameError);
-                  return;
-                }
-                setUsers((prev) =>
-                  prev.map((u) => (u.id === selectedUser.id ? selectedUser : u))
+              type="button"
+              disabled={busy}
+              onClick={saveEdit}
+              className="bg-[#1967D2] hover:bg-[#1557B0] disabled:opacity-50 text-white font-bold text-xs px-5 py-2.5 rounded-xl cursor-pointer"
+            >
+              Save changes
+            </button>
+            {editing.id !== user?.uid &&
+              (() => {
+                const live = users.find((u) => u.id === editing.id) || editing;
+                return live.status === "active" ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => askStatus(live, "suspended")}
+                    className="bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold text-xs px-5 py-2.5 rounded-xl cursor-pointer"
+                  >
+                    Suspend account
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => askStatus(live, "active")}
+                    className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs px-5 py-2.5 rounded-xl cursor-pointer"
+                  >
+                    {live.status === "pending" ? "Approve account" : "Reactivate account"}
+                  </button>
                 );
-                setActiveView("users");
-                showNotification(`Account changes saved for ${selectedUser.name}.`);
-              }}
-              className="bg-[#1967D2] hover:bg-[#1557B0] text-white font-bold text-xs px-5 py-2.5 rounded-xl shadow-xs cursor-pointer"
-            >
-              Save Changes
-            </button>
+              })()}
             <button
-              onClick={() => {
-                handleToggleBlock(selectedUser);
-                setActiveView("users");
-              }}
-              className="bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs px-5 py-2.5 rounded-xl shadow-xs cursor-pointer"
-            >
-              Suspend Account
-            </button>
-            <button
+              type="button"
               onClick={() => setActiveView("users")}
               className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs px-5 py-2.5 rounded-xl cursor-pointer"
             >
               Cancel
             </button>
           </div>
+          <p className="text-[11px] text-slate-400">
+            Email and password are kept by Firebase sign-in and can&apos;t be changed here. Suspending
+            blocks sign-in on every portal and signs the person out immediately.
+          </p>
         </div>
       )}
 
       {activeView === "settings" && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="bg-white rounded-2xl border border-slate-200/80 p-6 space-y-4 shadow-xs">
-            <h3 className="text-base font-head font-extrabold text-[#0B2240]">
-              System Configuration Toggles
-            </h3>
-            {[
-              {
-                key: "notificationAlerts",
-                label: "Notification Alerts (FCM & SMS)",
-                desc: "Broadcast real-time geo-targeted missing person alerts",
-              },
-              {
-                key: "aiMatchAutoReview",
-                label: "AI Match Confidence Auto-Review (80/20 Pipeline)",
-                desc: "Flag matches >= 70% similarity for immediate official verification",
-              },
-              {
-                key: "mandatoryAccountApproval",
-                label: "Mandatory Official Account Approval",
-                desc: "Require admin verification before Barangay/CCPO portal access",
-              },
-            ].map((item) => (
-              <div
-                key={item.key}
-                className="flex items-center justify-between gap-4 py-3 border-b border-slate-100 last:border-0"
-              >
-                <div>
-                  <div className="text-xs font-bold text-slate-800">{item.label}</div>
-                  <div className="text-[11px] text-slate-400 mt-0.5">{item.desc}</div>
+            <h3 className="text-base font-head font-extrabold text-[#0B2240]">System settings</h3>
+            <div className="flex items-center justify-between gap-4 py-2">
+              <div>
+                <div className="text-xs font-bold text-slate-800">Mandatory official account approval</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  New Barangay workers and CCPO officers stay &quot;pending&quot; and can&apos;t sign in
+                  until a System Admin approves them.
                 </div>
-                <button
-                  onClick={() =>
-                    setSettings((s) => ({ ...s, [item.key]: !s[item.key] }))
-                  }
-                  className={`px-3.5 py-1.5 rounded-full text-[11px] font-bold cursor-pointer shrink-0 transition-colors ${
-                    settings[item.key]
-                      ? "bg-emerald-600 text-white"
-                      : "bg-slate-200 text-slate-600"
-                  }`}
-                >
-                  {settings[item.key] ? "ENABLED" : "DISABLED"}
-                </button>
               </div>
-            ))}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  run(
+                    () =>
+                      savePlatformSetting("requireOfficialApproval", !settings.requireOfficialApproval, actor),
+                    `Mandatory approval ${settings.requireOfficialApproval ? "turned off" : "turned on"}.`
+                  )
+                }
+                className={`px-3.5 py-1.5 rounded-full text-[11px] font-bold cursor-pointer shrink-0 ${
+                  settings.requireOfficialApproval ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-600"
+                }`}
+              >
+                {settings.requireOfficialApproval ? "ON" : "OFF"}
+              </button>
+            </div>
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200/80 p-6 space-y-4 shadow-xs">
-            <h3 className="text-base font-head font-extrabold text-[#0B2240]">
-              Platform Analytics Summary
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-center pt-2">
+            <h3 className="text-base font-head font-extrabold text-[#0B2240]">Platform analytics</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-center">
               <div className="bg-blue-50/70 border border-blue-200/70 rounded-2xl p-4">
-                <div className="text-2xl font-head font-extrabold text-[#1967D2]">142</div>
-                <div className="text-xs text-slate-500 font-medium mt-1">Monthly Report Volume</div>
+                <div className="text-2xl font-head font-extrabold text-[#1967D2]">{analytics.thisMonth}</div>
+                <div className="text-xs text-slate-500 font-medium mt-1">Reports this month</div>
               </div>
               <div className="bg-emerald-50/70 border border-emerald-200/70 rounded-2xl p-4">
-                <div className="text-2xl font-head font-extrabold text-emerald-600">84.2%</div>
-                <div className="text-xs text-slate-500 font-medium mt-1">Case Resolution Rate</div>
+                <div className="text-2xl font-head font-extrabold text-emerald-600">{analytics.resolutionRate}</div>
+                <div className="text-xs text-slate-500 font-medium mt-1">Case resolution rate</div>
               </div>
               <div className="bg-amber-50/70 border border-amber-200/70 rounded-2xl p-4">
-                <div className="text-2xl font-head font-extrabold text-amber-600">18m</div>
-                <div className="text-xs text-slate-500 font-medium mt-1">Avg. Verification Time</div>
+                <div className="text-2xl font-head font-extrabold text-amber-600">{analytics.avgVerify}</div>
+                <div className="text-xs text-slate-500 font-medium mt-1">Avg. barangay verification</div>
               </div>
             </div>
+            <p className="text-[11px] text-slate-400">Computed live from all reports in Firestore.</p>
           </div>
         </div>
       )}
 
       {activeView === "profile" && (
-        <div className="bg-white rounded-2xl border border-slate-200/80 p-6 sm:p-8 max-w-md space-y-5 shadow-xs">
-          <div className="flex items-center gap-4 pb-4 border-b border-slate-100">
-            <div className="w-14 h-14 rounded-2xl bg-[#0B2240] text-white flex items-center justify-center font-extrabold text-base">
-              RF
-            </div>
-            <div>
-              <div className="font-head font-extrabold text-base text-[#0B2240]">
-                Adm. Rosa Flores
-              </div>
-              <div className="text-xs text-slate-400">rosa@admin.gov · System Administrator</div>
-            </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 max-w-4xl">
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-6 space-y-4 shadow-xs">
+            <h3 className="text-base font-head font-extrabold text-[#0B2240]">My details</h3>
+            <p className="text-xs text-slate-400 font-mono break-all">{user?.email}</p>
+            {profileDraft ? (
+              <>
+                <NameFields
+                  idPrefix="admin-profile"
+                  variant="portal"
+                  value={profileDraft}
+                  onChange={(parts) => setProfileDraft((p) => ({ ...p, ...parts }))}
+                />
+                <ContactInput
+                  id="admin-profile-contact"
+                  variant="portal"
+                  value={profileDraft.contactNumber}
+                  onChange={(v) => setProfileDraft((p) => ({ ...p, contactNumber: v }))}
+                />
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    const me = users.find((u) => u.id === user.uid);
+                    run(
+                      () => updateUserAccount(me, { ...me, ...profileDraft, role: "admin" }, actor),
+                      "Profile updated."
+                    );
+                  }}
+                  className="w-full bg-[#1967D2] hover:bg-[#1557B0] disabled:opacity-50 text-white font-bold text-xs py-3 rounded-xl cursor-pointer"
+                >
+                  Save details
+                </button>
+              </>
+            ) : (
+              <p className="text-xs text-slate-500">Loading…</p>
+            )}
           </div>
-          <div className="space-y-4 text-xs">
-            <div>
-              <label className="block font-bold text-slate-700 mb-1.5">Admin Email</label>
-              <input
-                type="text"
-                defaultValue="rosa@admin.gov"
-                className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl bg-slate-50"
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-700 mb-1.5">New Password</label>
-              <input
-                type="password"
-                defaultValue="••••••••••••"
-                className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl bg-slate-50"
-              />
-            </div>
+
+          <form
+            className="bg-white rounded-2xl border border-slate-200/80 p-6 space-y-3 shadow-xs"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (pw.next !== pw.confirm) {
+                showToast("The new passwords don't match.");
+                return;
+              }
+              if (!validateStrongPassword(pw.next).valid) {
+                showToast("Use 8+ characters with upper & lower case, a number and a symbol.");
+                return;
+              }
+              run(() => changeCitizenPassword(pw.current, pw.next), "Password changed.").then((ok) => {
+                if (ok) setPw({ current: "", next: "", confirm: "" });
+              });
+            }}
+          >
+            <h3 className="text-base font-head font-extrabold text-[#0B2240]">Change password</h3>
+            {[
+              ["current", "Current password", "current-password"],
+              ["next", "New password", "new-password"],
+              ["confirm", "Confirm new password", "new-password"],
+            ].map(([key, label, ac]) => (
+              <label key={key} className="block text-xs">
+                <span className="block font-bold text-slate-700 mb-1.5">{label}</span>
+                <input
+                  type="password"
+                  autoComplete={ac}
+                  value={pw[key]}
+                  onChange={(e) => setPw((p) => ({ ...p, [key]: e.target.value }))}
+                  className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl bg-slate-50 text-base sm:text-xs"
+                  required
+                />
+              </label>
+            ))}
+            <p className="text-[11px] text-slate-400">
+              8+ characters with upper & lower case letters, a number and a symbol.
+            </p>
             <button
-              onClick={() => showNotification("Admin profile and password updated.")}
-              className="w-full bg-[#1967D2] hover:bg-[#1557B0] text-white font-bold py-3 rounded-xl shadow-xs cursor-pointer"
+              type="submit"
+              disabled={busy}
+              className="w-full bg-[#0B2240] hover:bg-[#16355D] disabled:opacity-50 text-white font-bold text-xs py-3 rounded-xl cursor-pointer"
             >
-              Update Admin Profile
+              Change password
             </button>
-          </div>
+          </form>
         </div>
       )}
     </AdminShell>

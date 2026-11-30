@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import { isFirebaseConfigured } from "@/lib/firebase";
-import { friendlyAuthError, signInForPortal } from "@/lib/auth";
+import { friendlyAuthError, portalHomeForRole, signInForPortal } from "@/lib/auth";
 
 export default function BarangayLoginPage() {
   const router = useRouter();
@@ -17,10 +17,8 @@ export default function BarangayLoginPage() {
 
   useEffect(() => {
     if (authLoading || !user) return;
-    if (role === "barangay_admin") {
-      router.replace("/barangay/admin");
-    } else if (role === "barangay_official") {
-      router.replace("/barangay/dashboard");
+    if (["barangay_admin", "barangay_official", "admin"].includes(role)) {
+      router.replace(portalHomeForRole(role));
     }
   }, [authLoading, user, role, router]);
 
@@ -36,7 +34,7 @@ export default function BarangayLoginPage() {
     setSubmitting(true);
     try {
       const result = await signInForPortal(email, password, "barangay");
-      router.push(result.role === "barangay_admin" ? "/barangay/admin" : "/barangay/dashboard");
+      router.push(portalHomeForRole(result.role));
     } catch (err) {
       setError(friendlyAuthError(err));
     } finally {

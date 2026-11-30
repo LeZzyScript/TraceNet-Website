@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import BarangayShell from "@/components/BarangayShell";
+import AdminShell from "@/components/AdminShell";
 import CCPOShell from "@/components/CCPOShell";
 import DashboardShell from "@/components/DashboardShell";
 import { useAuth } from "@/components/AuthProvider";
@@ -38,6 +39,19 @@ export default function RoleShell({ children, barangayNav = "dashboard", title, 
       >
         {children}
       </BarangayShell>
+    );
+  }
+
+  if (portal.kind === "admin") {
+    return (
+      <AdminShell
+        title={title}
+        subtitle={subtitle}
+        activeTab=""
+        onSelectTab={(id) => router.push(`/admin?view=${id}`)}
+      >
+        {children}
+      </AdminShell>
     );
   }
 
