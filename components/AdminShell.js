@@ -161,7 +161,7 @@ export default function AdminShell({
           type="button"
           onClick={async () => {
             await signOutUser();
-            router.push("/admin/login");
+            router.push("/");
           }}
           className="w-full py-2 px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-semibold text-slate-300 hover:text-white transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
         >
@@ -246,6 +246,21 @@ export default function AdminShell({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            {activeTab !== "dashboard" && onSelectTab && (
+              <button
+                type="button"
+                onClick={() => onSelectTab("dashboard")}
+                className="text-xs font-bold text-[#0B2240] bg-slate-100 hover:bg-slate-200 border border-slate-200 px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
+              >
+                ← Back to Dashboard
+              </button>
+            )}
+            <Link
+              href="/"
+              className="hidden sm:inline-flex text-xs font-semibold text-slate-600 hover:text-[#0B2240] px-2.5 py-1.5 rounded-lg hover:bg-slate-100 transition-colors"
+            >
+              Main Site
+            </Link>
             <span className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-lg">
               System Admin
             </span>

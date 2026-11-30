@@ -71,7 +71,7 @@ export default function DashboardShell({ children }) {
     if (typeof window !== "undefined") {
       window.localStorage.removeItem("tracenet_demo_account");
     }
-    router.push("/sign-in");
+    router.push("/");
   }
 
   return (

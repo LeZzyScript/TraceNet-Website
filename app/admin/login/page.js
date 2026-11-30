@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import { friendlyAuthError, signInForPortal } from "@/lib/auth";
 import { useAuth } from "@/components/AuthProvider";
+import PasswordInput from "@/components/ui/PasswordInput";
 
 export default function AdminLoginPage() {
   const router = useRouter();
@@ -40,76 +42,105 @@ export default function AdminLoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0E2646] flex items-center justify-center p-4">
-      <div className="w-full max-w-[380px] bg-white rounded-xl shadow-2xl overflow-hidden">
-        <div className="bg-[#122E54] pt-7 pb-6 px-8 text-center">
-          <div className="w-11 h-11 rounded-lg bg-[#2563EB] mx-auto mb-3 flex items-center justify-center shadow-inner">
-            <svg className="w-6 h-6 text-white" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z" />
-            </svg>
+    <main className="min-h-screen bg-gradient-to-br from-[#081A33] via-[#0B2240] to-[#123463] flex flex-col items-center justify-center px-4 py-10">
+      <div className="w-full max-w-[420px] bg-white rounded-2xl shadow-2xl overflow-hidden border border-white/15">
+        <div className="bg-[#0B2240] px-8 pt-7 pb-6 text-center">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-[10px] font-bold uppercase tracking-widest text-amber-200 mb-4">
+            <span>⚙️</span> Platform Governance
           </div>
-          <h1 className="text-white font-bold text-base tracking-tight">
-            TraceNet Admin Portal
-          </h1>
-          <p className="text-[#94A3B8] text-[11px] mt-1">
-            System Governance &amp; User Administration
-          </p>
+          <div className="flex items-center justify-center gap-3">
+            <Image
+              src="/logo-icon.png"
+              alt="TraceNet"
+              width={40}
+              height={40}
+              className="rounded-xl ring-2 ring-white/20 shadow-md"
+            />
+            <div className="text-left">
+              <h1 className="font-head font-extrabold text-lg text-white leading-tight">
+                System Admin Console
+              </h1>
+              <p className="text-[11px] text-sky-200/80">
+                User Administration &amp; Audit Compliance
+              </p>
+            </div>
+          </div>
         </div>
 
-        <form onSubmit={handleLogin} className="p-7 space-y-4">
+        <form onSubmit={handleLogin} className="px-7 pt-6 pb-7 space-y-4">
+          {!isFirebaseConfigured && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[11px] font-semibold text-amber-900 leading-relaxed">
+              Firebase authentication is not configured on this deployment yet. Add{" "}
+              <code className="font-mono">NEXT_PUBLIC_FIREBASE_*</code> in Vercel Project Settings
+              and redeploy.
+            </div>
+          )}
+
           <div>
-            <label className="block text-[11px] font-bold text-[#334155] mb-1.5">
-              Admin ID / Email
+            <label
+              htmlFor="admin-login-id"
+              className="block text-xs font-bold text-[#0B2240] mb-1.5"
+            >
+              Admin Username or Email
             </label>
             <input
+              id="admin-login-id"
               type="text"
+              autoComplete="username"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-xs text-[#1E293B] bg-[#F8FAFC] border border-[#CBD5E1] rounded-md focus:outline-none focus:border-[#1967D2]"
+              placeholder="Enter your admin email"
+              className="w-full px-3.5 py-2.5 text-sm sm:text-xs text-[#0B2240] bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1967D2]/25 focus:border-[#1967D2] transition-all"
+              required
             />
           </div>
 
           <div>
-            <label className="block text-[11px] font-bold text-[#334155] mb-1.5">
+            <label
+              htmlFor="admin-login-pw"
+              className="block text-xs font-bold text-[#0B2240] mb-1.5"
+            >
               Password
             </label>
-            <input
-              type="password"
+            <PasswordInput
+              id="admin-login-pw"
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-xs text-[#1E293B] bg-[#F8FAFC] border border-[#CBD5E1] rounded-md focus:outline-none focus:border-[#1967D2]"
+              placeholder="Enter your password"
+              className="w-full px-3.5 py-2.5 text-sm sm:text-xs text-[#0B2240] bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1967D2]/25 focus:border-[#1967D2] transition-all"
+              required
             />
           </div>
 
-          <div className="pt-1">
-            {error && (
-              <p className="mb-3 rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-semibold text-rose-700">
-                {error}
-              </p>
-            )}
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full bg-[#1967D2] hover:bg-[#1557B0] disabled:opacity-60 text-white font-bold text-xs py-3 rounded-full shadow-sm transition-colors cursor-pointer"
-            >
-              {submitting ? "Signing in…" : "Sign In to Admin Console"}
-            </button>
-            {isFirebaseConfigured && (
-              <Link
-                href="/admin"
-                className="mt-3 block text-center text-[11px] font-semibold text-slate-400 hover:text-[#1967D2]"
-              >
-                Continue in demo mode (sample data)
-              </Link>
-            )}
-          </div>
+          {error && (
+            <p className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[11px] font-semibold text-rose-700">
+              {error}
+            </p>
+          )}
 
-          <p className="text-center text-[10px] text-[#94A3B8] pt-1">
-            All administrative actions are logged under RA 10173 compliance
+          <button
+            type="submit"
+            disabled={submitting}
+            className="w-full bg-[#1967D2] hover:bg-[#1454B0] disabled:opacity-60 text-white font-bold text-xs py-3 rounded-xl shadow-sm transition-colors cursor-pointer"
+          >
+            {submitting ? "Signing in…" : "Sign In to Admin Console"}
+          </button>
+
+          <p className="text-center text-[10px] text-slate-400 pt-2 border-t border-slate-100">
+            All administrative actions are logged under RA 10173 compliance.
           </p>
         </form>
       </div>
-    </div>
+
+      <div className="mt-6 text-center">
+        <Link
+          href="/"
+          className="text-xs font-semibold text-white/70 hover:text-white transition-colors"
+        >
+          ← Return to TraceNet Home
+        </Link>
+      </div>
+    </main>
   );
 }
-

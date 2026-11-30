@@ -32,6 +32,7 @@ import {
 import { matchLikelihoodStyle } from "@/lib/aiMatcher";
 import { barangayMetrics, toBarangayRow } from "@/lib/reportMapper";
 import { NameFields, ContactInput } from "@/components/ui/PersonFields";
+import PasswordInput from "@/components/ui/PasswordInput";
 import { EMPTY_NAME, composeFullName, nameParts, validateContact, validateNameParts } from "@/lib/validation";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import BarangaySelect, { CEBU_CITY_BARANGAYS } from "@/components/ui/BarangaySelect";
@@ -2245,8 +2246,7 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Temporary Password
                   </label>
-                  <input
-                    type="password"
+                  <PasswordInput
                     value={staffForm.password}
                     onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
                     placeholder="At least 6 characters"

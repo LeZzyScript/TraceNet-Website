@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import AdminShell from "@/components/AdminShell";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import BarangaySelect from "@/components/ui/BarangaySelect";
+import PasswordInput from "@/components/ui/PasswordInput";
 import { NameFields, ContactInput } from "@/components/ui/PersonFields";
 import { useAuth } from "@/components/AuthProvider";
 import { useLiveCases } from "@/lib/useLiveCases";
@@ -938,8 +939,7 @@ export default function AdminPage() {
             ].map(([key, label, ac]) => (
               <label key={key} className="block text-xs">
                 <span className="block font-bold text-slate-700 mb-1.5">{label}</span>
-                <input
-                  type="password"
+                <PasswordInput
                   autoComplete={ac}
                   value={pw[key]}
                   onChange={(e) => setPw((p) => ({ ...p, [key]: e.target.value }))}

@@ -6,6 +6,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { createCcpoOfficerAccount, friendlyAuthError } from "@/lib/auth";
 import { formatStation } from "@/lib/ccpoStations";
 import { NameFields, ContactInput } from "@/components/ui/PersonFields";
+import PasswordInput from "@/components/ui/PasswordInput";
 import { EMPTY_NAME, composeFullName, nameParts, validateContact, validateNameParts } from "@/lib/validation";
 import {
   deleteCcpoOfficerAccount,
@@ -357,8 +358,7 @@ export default function CCPOStationStaffPage() {
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Temporary Password
                   </label>
-                  <input
-                    type="password"
+                  <PasswordInput
                     value={form.password}
                     onChange={(e) => setForm({ ...form, password: e.target.value })}
                     placeholder="At least 6 characters"
