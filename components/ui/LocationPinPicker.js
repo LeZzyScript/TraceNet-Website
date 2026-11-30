@@ -3,17 +3,17 @@
 import { useEffect, useRef, useState } from "react";
 import "maplibre-gl/dist/maplibre-gl.css";
 import {
-  BARANGAY_CENTROIDS,
   CEBU_CITY_CENTER,
   getBarangayCoords,
   inferBarangay,
 } from "@/lib/geo";
 import { loadMapLibre, OPENFREEMAP_LIBERTY_STYLE } from "@/lib/mapStyle";
+import BarangaySelect from "@/components/ui/BarangaySelect";
 
 export default function LocationPinPicker({
   latitude,
   longitude,
-  barangay = "Central",
+  barangay = "",
   onSelectLocation,
 }) {
   const initialCoords =
@@ -28,6 +28,7 @@ export default function LocationPinPicker({
   const barangayRef = useRef(barangay);
 
   const [pin, setPin] = useState(initialCoords);
+  const [barangayInput, setBarangayInput] = useState(barangay || "");
   const [gpsStatus, setGpsStatus] = useState("");
   const [mapState, setMapState] = useState("loading");
 
@@ -37,9 +38,12 @@ export default function LocationPinPicker({
 
   useEffect(() => {
     barangayRef.current = barangay;
+    if (barangay !== undefined) {
+      setBarangayInput(barangay || "");
+    }
   }, [barangay]);
 
-  function applyCoords(lat, lng, explicitBrgy = null, shouldFly = false) {
+  function applyCoords(lat, lng, explicitBrgy = null, shouldFly = false, source = "pin") {
     const roundedLat = Math.round(lat * 10000) / 10000;
     const roundedLng = Math.round(lng * 10000) / 10000;
     setPin({ latitude: roundedLat, longitude: roundedLng });
@@ -55,14 +59,34 @@ export default function LocationPinPicker({
       explicitBrgy ||
       inferBarangay({ latitude: roundedLat, longitude: roundedLng });
     const brgyName = inferred !== "Unassigned" ? inferred : barangayRef.current || "";
+    if (brgyName) {
+      setBarangayInput(brgyName);
+    }
     if (onSelectRef.current) {
       onSelectRef.current({
         latitude: roundedLat,
         longitude: roundedLng,
         barangay: brgyName,
+        source,
         locationText: brgyName
           ? `Brgy. ${brgyName}, Cebu City (${roundedLat.toFixed(4)}° N, ${roundedLng.toFixed(4)}° E)`
           : `Cebu City (${roundedLat.toFixed(4)}° N, ${roundedLng.toFixed(4)}° E)`,
+      });
+    }
+  }
+
+  function handleBarangaySelect(selectedBrgy) {
+    setBarangayInput(selectedBrgy);
+    const coords = getBarangayCoords(selectedBrgy);
+    if (coords) {
+      applyCoords(coords.latitude, coords.longitude, selectedBrgy, true, "barangay");
+    } else if (onSelectRef.current) {
+      onSelectRef.current({
+        latitude: pin.latitude,
+        longitude: pin.longitude,
+        barangay: selectedBrgy,
+        source: "barangay",
+        locationText: `Brgy. ${selectedBrgy}, Cebu City`,
       });
     }
   }
@@ -91,11 +115,11 @@ export default function LocationPinPicker({
 
         marker.on("dragend", () => {
           const pos = marker.getLngLat();
-          applyCoords(pos.lat, pos.lng, null, false);
+          applyCoords(pos.lat, pos.lng, null, false, "pin");
         });
 
         map.on("click", (e) => {
-          applyCoords(e.lngLat.lat, e.lngLat.lng, null, false);
+          applyCoords(e.lngLat.lat, e.lngLat.lng, null, false, "pin");
         });
 
         map.on("load", () => {
@@ -137,11 +161,11 @@ export default function LocationPinPicker({
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setGpsStatus("GPS pin locked!");
-        applyCoords(pos.coords.latitude, pos.coords.longitude, null, true);
+        applyCoords(pos.coords.latitude, pos.coords.longitude, null, true, "gps");
         setTimeout(() => setGpsStatus(""), 3000);
       },
       () => {
-        setGpsStatus("Could not read device GPS — click or drag the pin on the map.");
+        setGpsStatus("Could not read device GPS — select a barangay or click/drag the pin on the map.");
       },
       { enableHighAccuracy: true, timeout: 6000 }
     );
@@ -155,7 +179,7 @@ export default function LocationPinPicker({
             <span>🗺️</span> Pin Exact Location on Cebu City Map
           </div>
           <div className="text-[11px] text-ink-400">
-            Click anywhere or drag the red pin on the MapLibre map to set exact coordinates
+            Select a barangay, use Device GPS, or click/drag the red pin to set exact coordinates
           </div>
         </div>
         <button
@@ -165,6 +189,19 @@ export default function LocationPinPicker({
         >
           📍 Use Device GPS
         </button>
+      </div>
+
+      <div>
+        <label className="block text-[11px] font-bold text-ink-700 mb-1">
+          Barangay (type to autofill or choose from dropdown)
+        </label>
+        <BarangaySelect
+          value={barangayInput}
+          placeholder="Start typing or select a Cebu City barangay..."
+          className="!py-2.5 !text-xs"
+          onChange={(val) => setBarangayInput(val)}
+          onSelect={handleBarangaySelect}
+        />
       </div>
 
       {gpsStatus && (
@@ -182,25 +219,9 @@ export default function LocationPinPicker({
         )}
         {mapState === "error" && (
           <div className="absolute inset-0 flex items-center justify-center bg-slate-100 text-xs text-ink-600 px-4 text-center">
-            MapLibre WebGL could not initialize — use Quick Pin barangays below or Device GPS.
+            MapLibre WebGL could not initialize — select a barangay above or use Device GPS.
           </div>
         )}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-[10px] font-bold uppercase tracking-wider text-ink-400 mr-1">
-          Quick Pin:
-        </span>
-        {BARANGAY_CENTROIDS.slice(0, 8).map((b) => (
-          <button
-            key={b.name}
-            type="button"
-            onClick={() => applyCoords(b.latitude, b.longitude, b.name, true)}
-            className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white border border-line text-ink-700 hover:border-brand-600 hover:text-brand-600 transition-colors cursor-pointer"
-          >
-            {b.name}
-          </button>
-        ))}
       </div>
 
       <div className="flex items-center justify-between text-[11px] text-ink-500 pt-1 border-t border-slate-200/80 font-mono">

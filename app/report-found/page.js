@@ -7,6 +7,7 @@ import DashboardShell from "@/components/DashboardShell";
 import { Card } from "@/components/ui/Card";
 import { Field, Input, Textarea, Select, FileUpload } from "@/components/ui/Input";
 import LocationPinPicker from "@/components/ui/LocationPinPicker";
+import PhotoPreviewGrid from "@/components/ui/PhotoPreviewGrid";
 import Button from "@/components/ui/Button";
 import { useAuth } from "@/components/AuthProvider";
 import { isFirebaseConfigured } from "@/lib/firebase";
@@ -43,9 +44,13 @@ export default function ReportFoundPage() {
     description: "",
     shelteredAt: "",
     reporterName: "",
+    reporterLastName: "",
+    reporterFirstName: "",
+    reporterMiddleName: "",
     contactNumber: "",
     reporterBarangay: "",
   });
+  const [privacyConsent, setPrivacyConsent] = useState(false);
 
   const isGuest = !authLoading && (!user || user.isAnonymous);
 
@@ -76,6 +81,20 @@ export default function ReportFoundPage() {
       .join(" ");
   }
 
+  function getReporterFullName() {
+    if (isGuest) {
+      return [
+        formData.reporterFirstName,
+        formData.reporterMiddleName,
+        formData.reporterLastName,
+      ]
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join(" ");
+    }
+    return formData.reporterName.trim();
+  }
+
   function handleReviewSubmit(e) {
     e.preventDefault();
     setError("");
@@ -87,18 +106,25 @@ export default function ReportFoundPage() {
 
     if (isGuest) {
       if (
-        !formData.reporterName.trim() ||
+        !formData.reporterLastName.trim() ||
+        !formData.reporterFirstName.trim() ||
         !formData.contactNumber.trim() ||
         !formData.reporterBarangay.trim()
       ) {
         setError(
-          "As a guest reporter, please provide your full name, active contact number, and barangay so officials can verify this sighting."
+          "As a guest reporter, please provide your last name, first name, active contact number, and barangay so officials can verify this sighting."
         );
         return;
       }
       const digits = formData.contactNumber.replace(/\D/g, "");
       if (digits.length < 10) {
         setError("Please enter a valid 10–11 digit Philippine mobile/contact number.");
+        return;
+      }
+      if (!privacyConsent) {
+        setError(
+          "Please agree to the Data Privacy Act (RA 10173) & public report visibility notice before submitting as a guest."
+        );
         return;
       }
     }
@@ -162,9 +188,13 @@ export default function ReportFoundPage() {
           description: fullDesc,
           photoUrl: photoUrls[0] || null,
           photoUrls,
-          reporterName: formData.reporterName.trim(),
+          reporterName: getReporterFullName(),
+          reporterFirstName: isGuest ? formData.reporterFirstName.trim() : "",
+          reporterMiddleName: isGuest ? formData.reporterMiddleName.trim() : "",
+          reporterLastName: isGuest ? formData.reporterLastName.trim() : "",
           contactNumber: formData.contactNumber.trim(),
           reporterBarangay: formData.reporterBarangay.trim(),
+          privacyConsentAccepted: isGuest ? privacyConsent : true,
         },
         user
       );
@@ -215,25 +245,7 @@ export default function ReportFoundPage() {
                 onChange={handleAddPhoto}
                 hint="Add up to 3 clear photos · JPG or PNG"
               />
-              {photoFiles.length > 0 && (
-                <div className="flex flex-wrap gap-2 mt-2">
-                  {photoFiles.map((f, idx) => (
-                    <span
-                      key={f.name + idx}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 border border-line px-3 py-1 text-xs text-navy-900"
-                    >
-                      {f.name}
-                      <button
-                        type="button"
-                        onClick={() => handleRemovePhoto(idx)}
-                        className="text-ink-400 hover:text-red-600 font-bold cursor-pointer"
-                      >
-                        ✕
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
+              <PhotoPreviewGrid files={photoFiles} onRemove={handleRemovePhoto} />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -363,7 +375,7 @@ export default function ReportFoundPage() {
             <LocationPinPicker
               latitude={formData.latitude}
               longitude={formData.longitude}
-              barangay={formData.barangay || "Central"}
+              barangay={formData.barangay}
               onSelectLocation={({ latitude, longitude, barangay, locationText }) =>
                 setFormData((prev) => ({
                   ...prev,
@@ -395,14 +407,37 @@ export default function ReportFoundPage() {
                 <div className="text-xs font-extrabold uppercase tracking-wider text-amber-900">
                   Guest Reporter Verification Details (Required)
                 </div>
-                <Field label="Your full name">
-                  <Input
-                    value={formData.reporterName}
-                    onChange={(e) => setFormData({ ...formData, reporterName: e.target.value })}
-                    placeholder="Enter your full name"
-                    required
-                  />
-                </Field>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <Field label="Last name">
+                    <Input
+                      value={formData.reporterLastName}
+                      onChange={(e) =>
+                        setFormData({ ...formData, reporterLastName: e.target.value })
+                      }
+                      placeholder="Ex. Dela Cruz"
+                      required
+                    />
+                  </Field>
+                  <Field label="First name">
+                    <Input
+                      value={formData.reporterFirstName}
+                      onChange={(e) =>
+                        setFormData({ ...formData, reporterFirstName: e.target.value })
+                      }
+                      placeholder="Ex. Juan"
+                      required
+                    />
+                  </Field>
+                  <Field label="Middle name (optional)">
+                    <Input
+                      value={formData.reporterMiddleName}
+                      onChange={(e) =>
+                        setFormData({ ...formData, reporterMiddleName: e.target.value })
+                      }
+                      placeholder="Ex. Santos"
+                    />
+                  </Field>
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <Field label="Active contact number">
                     <Input
@@ -425,6 +460,21 @@ export default function ReportFoundPage() {
                     />
                   </Field>
                 </div>
+                <label className="flex items-start gap-2.5 pt-2 border-t border-amber-200/80 text-xs text-ink-700 cursor-pointer leading-relaxed">
+                  <input
+                    type="checkbox"
+                    checked={privacyConsent}
+                    onChange={(e) => setPrivacyConsent(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-line text-brand-600 shrink-0"
+                    required
+                  />
+                  <span>
+                    I understand that details and photographs submitted in this sighting report
+                    will be <strong>publicly visible</strong> once verified to help locate and
+                    reunite missing persons, and I consent to the processing of my information
+                    under the <strong>Data Privacy Act of 2012 (RA 10173)</strong>.
+                  </span>
+                </label>
               </div>
             )}
 
@@ -465,9 +515,12 @@ export default function ReportFoundPage() {
                   {formData.age ? ` (~${formData.age})` : ""} · {formData.sex}
                 </span>
               </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-ink-400">Photos Attached</span>
-                <span className="font-bold text-navy-900">{photoFiles.length} photo(s)</span>
+              <div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-ink-400">Photos Attached</span>
+                  <span className="font-bold text-navy-900">{photoFiles.length} photo(s)</span>
+                </div>
+                <PhotoPreviewGrid files={photoFiles} compact />
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-ink-400">Location Found</span>
@@ -489,7 +542,7 @@ export default function ReportFoundPage() {
                 <div className="flex justify-between gap-2 pt-1.5 border-t border-dashed border-line">
                   <span className="text-ink-400">Guest Reporter</span>
                   <span className="font-bold text-navy-900 text-right">
-                    {formData.reporterName} ({formData.contactNumber})
+                    {getReporterFullName()} ({formData.contactNumber})
                   </span>
                 </div>
               )}

@@ -8,6 +8,7 @@ import { Card, SectionLabel } from "@/components/ui/Card";
 import { Field, Input, Textarea, Select, FileUpload } from "@/components/ui/Input";
 import BarangaySelect from "@/components/ui/BarangaySelect";
 import LocationPinPicker from "@/components/ui/LocationPinPicker";
+import PhotoPreviewGrid from "@/components/ui/PhotoPreviewGrid";
 import Button from "@/components/ui/Button";
 import { useAuth } from "@/components/AuthProvider";
 import { isFirebaseConfigured } from "@/lib/firebase";
@@ -49,6 +50,7 @@ export default function ReportMissingPage() {
   const [formData, setFormData] = useState(EMPTY_FORM);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [prefilled, setPrefilled] = useState(false);
+  const [locationManual, setLocationManual] = useState(false);
 
   useEffect(() => {
     if (prefilled || (!user && !profile)) return;
@@ -206,25 +208,7 @@ export default function ReportMissingPage() {
                 onChange={handleAddPhoto}
                 hint="Add 1–3 clear front-facing photos for AI facial matching · JPG or PNG"
               />
-              {photoFiles.length > 0 && (
-                <div className="flex flex-wrap gap-2 mt-2">
-                  {photoFiles.map((f, idx) => (
-                    <span
-                      key={f.name + idx}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 border border-line px-3 py-1 text-xs text-navy-900"
-                    >
-                      {f.name}
-                      <button
-                        type="button"
-                        onClick={() => handleRemovePhoto(idx)}
-                        className="text-ink-400 hover:text-red-600 font-bold cursor-pointer"
-                      >
-                        ✕
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
+              <PhotoPreviewGrid files={photoFiles} onRemove={handleRemovePhoto} />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -331,7 +315,11 @@ export default function ReportMissingPage() {
             <Field label="Last known location">
               <Input
                 value={formData.lastSeenLocation}
-                onChange={(e) => setFormData({ ...formData, lastSeenLocation: e.target.value })}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setLocationManual(val.trim().length > 0);
+                  setFormData({ ...formData, lastSeenLocation: val });
+                }}
                 placeholder="Ex. Near Colon Street, Cebu City"
                 required
               />
@@ -341,14 +329,14 @@ export default function ReportMissingPage() {
               <LocationPinPicker
                 latitude={formData.latitude}
                 longitude={formData.longitude}
-                barangay={formData.barangay || "Central"}
+                barangay={formData.barangay}
                 onSelectLocation={({ latitude, longitude, barangay, locationText }) =>
                   setFormData((prev) => ({
                     ...prev,
                     latitude,
                     longitude,
                     barangay: barangay || prev.barangay,
-                    lastSeenLocation: prev.lastSeenLocation || locationText,
+                    lastSeenLocation: locationManual ? prev.lastSeenLocation : locationText,
                   }))
                 }
               />
@@ -423,8 +411,7 @@ export default function ReportMissingPage() {
             </div>
             <Field label="Barangay of jurisdiction">
               <BarangaySelect
-                key={profile?.barangay || "missing-brgy"}
-                defaultValue={formData.barangay}
+                value={formData.barangay}
                 onChange={(value) => setFormData((f) => ({ ...f, barangay: value }))}
               />
             </Field>
@@ -466,9 +453,12 @@ export default function ReportMissingPage() {
                   {getFullName()} ({formData.age} · {formData.gender})
                 </span>
               </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-ink-400">Photos Attached</span>
-                <span className="font-bold text-navy-900">{photoFiles.length} photo(s)</span>
+              <div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-ink-400">Photos Attached</span>
+                  <span className="font-bold text-navy-900">{photoFiles.length} photo(s)</span>
+                </div>
+                <PhotoPreviewGrid files={photoFiles} compact />
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-ink-400">Last Known Location</span>
