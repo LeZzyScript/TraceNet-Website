@@ -356,7 +356,7 @@ function MatchAlertInner() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-extrabold uppercase tracking-wider text-ink-500">
-                    Gated AI Similarity Breakdown (65 / 20 / 15)
+                    AI Similarity Breakdown (80% Face / 20% Description)
                   </span>
                   <span
                     className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${
