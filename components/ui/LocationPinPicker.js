@@ -8,7 +8,6 @@ import {
   inferBarangay,
 } from "@/lib/geo";
 import { loadMapLibre, OPENFREEMAP_LIBERTY_STYLE } from "@/lib/mapStyle";
-import BarangaySelect from "@/components/ui/BarangaySelect";
 
 export default function LocationPinPicker({
   latitude,
@@ -16,19 +15,23 @@ export default function LocationPinPicker({
   barangay = "",
   onSelectLocation,
 }) {
-  const initialCoords =
-    typeof latitude === "number" && typeof longitude === "number"
+  const resolvedInitial =
+    getBarangayCoords(barangay) ||
+    (typeof latitude === "number" && typeof longitude === "number"
       ? { latitude, longitude }
-      : getBarangayCoords(barangay) || CEBU_CITY_CENTER;
+      : CEBU_CITY_CENTER);
 
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const markerRef = useRef(null);
   const onSelectRef = useRef(onSelectLocation);
   const barangayRef = useRef(barangay);
+  const latestCoordsRef = useRef({
+    latitude: Math.round(resolvedInitial.latitude * 10000) / 10000,
+    longitude: Math.round(resolvedInitial.longitude * 10000) / 10000,
+  });
 
-  const [pin, setPin] = useState(initialCoords);
-  const [barangayInput, setBarangayInput] = useState(barangay || "");
+  const [pin, setPin] = useState(latestCoordsRef.current);
   const [gpsStatus, setGpsStatus] = useState("");
   const [mapState, setMapState] = useState("loading");
 
@@ -38,30 +41,53 @@ export default function LocationPinPicker({
 
   useEffect(() => {
     barangayRef.current = barangay;
-    if (barangay !== undefined) {
-      setBarangayInput(barangay || "");
-    }
   }, [barangay]);
+
+  // Sync map marker & fly to central barangay coordinates whenever parent updates latitude/longitude
+  useEffect(() => {
+    if (typeof latitude !== "number" || typeof longitude !== "number") return;
+    const roundedLat = Math.round(latitude * 10000) / 10000;
+    const roundedLng = Math.round(longitude * 10000) / 10000;
+    const prev = latestCoordsRef.current;
+    if (
+      Math.abs(prev.latitude - roundedLat) < 0.00005 &&
+      Math.abs(prev.longitude - roundedLng) < 0.00005
+    ) {
+      return;
+    }
+
+    latestCoordsRef.current = { latitude: roundedLat, longitude: roundedLng };
+    setPin({ latitude: roundedLat, longitude: roundedLng });
+
+    if (markerRef.current) {
+      markerRef.current.setLngLat([roundedLng, roundedLat]);
+    }
+    if (mapRef.current) {
+      mapRef.current.flyTo({
+        center: [roundedLng, roundedLat],
+        zoom: 15,
+        duration: 800,
+      });
+    }
+  }, [latitude, longitude]);
 
   function applyCoords(lat, lng, explicitBrgy = null, shouldFly = false, source = "pin") {
     const roundedLat = Math.round(lat * 10000) / 10000;
     const roundedLng = Math.round(lng * 10000) / 10000;
+    latestCoordsRef.current = { latitude: roundedLat, longitude: roundedLng };
     setPin({ latitude: roundedLat, longitude: roundedLng });
 
     if (markerRef.current) {
       markerRef.current.setLngLat([roundedLng, roundedLat]);
     }
     if (shouldFly && mapRef.current) {
-      mapRef.current.flyTo({ center: [roundedLng, roundedLat], zoom: 14.5, duration: 700 });
+      mapRef.current.flyTo({ center: [roundedLng, roundedLat], zoom: 15, duration: 800 });
     }
 
     const inferred =
       explicitBrgy ||
       inferBarangay({ latitude: roundedLat, longitude: roundedLng });
     const brgyName = inferred !== "Unassigned" ? inferred : barangayRef.current || "";
-    if (brgyName) {
-      setBarangayInput(brgyName);
-    }
     if (onSelectRef.current) {
       onSelectRef.current({
         latitude: roundedLat,
@@ -69,24 +95,8 @@ export default function LocationPinPicker({
         barangay: brgyName,
         source,
         locationText: brgyName
-          ? `Brgy. ${brgyName}, Cebu City (${roundedLat.toFixed(4)}° N, ${roundedLng.toFixed(4)}° E)`
+          ? `Brgy. ${brgyName}, Cebu City`
           : `Cebu City (${roundedLat.toFixed(4)}° N, ${roundedLng.toFixed(4)}° E)`,
-      });
-    }
-  }
-
-  function handleBarangaySelect(selectedBrgy) {
-    setBarangayInput(selectedBrgy);
-    const coords = getBarangayCoords(selectedBrgy);
-    if (coords) {
-      applyCoords(coords.latitude, coords.longitude, selectedBrgy, true, "barangay");
-    } else if (onSelectRef.current) {
-      onSelectRef.current({
-        latitude: pin.latitude,
-        longitude: pin.longitude,
-        barangay: selectedBrgy,
-        source: "barangay",
-        locationText: `Brgy. ${selectedBrgy}, Cebu City`,
       });
     }
   }
@@ -100,17 +110,18 @@ export default function LocationPinPicker({
         const maplibregl = await loadMapLibre();
         if (cancelled || !containerRef.current || !maplibregl?.Map) return;
 
+        const start = latestCoordsRef.current;
         const map = new maplibregl.Map({
           container: containerRef.current,
           style: OPENFREEMAP_LIBERTY_STYLE,
-          center: [initialCoords.longitude, initialCoords.latitude],
-          zoom: 13.2,
+          center: [start.longitude, start.latitude],
+          zoom: 13.5,
         });
 
         map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 
         const marker = new maplibregl.Marker({ color: "#E11D48", draggable: true })
-          .setLngLat([initialCoords.longitude, initialCoords.latitude])
+          .setLngLat([start.longitude, start.latitude])
           .addTo(map);
 
         marker.on("dragend", () => {
@@ -123,7 +134,11 @@ export default function LocationPinPicker({
         });
 
         map.on("load", () => {
-          if (!cancelled) setMapState("ready");
+          if (cancelled) return;
+          setMapState("ready");
+          const current = latestCoordsRef.current;
+          marker.setLngLat([current.longitude, current.latitude]);
+          map.jumpTo({ center: [current.longitude, current.latitude] });
         });
 
         map.on("error", () => {
@@ -165,7 +180,7 @@ export default function LocationPinPicker({
         setTimeout(() => setGpsStatus(""), 3000);
       },
       () => {
-        setGpsStatus("Could not read device GPS — select a barangay or click/drag the pin on the map.");
+        setGpsStatus("Could not read device GPS — autofill a barangay above or drag the pin on the map.");
       },
       { enableHighAccuracy: true, timeout: 6000 }
     );
@@ -179,7 +194,7 @@ export default function LocationPinPicker({
             <span>🗺️</span> Pin Exact Location on Cebu City Map
           </div>
           <div className="text-[11px] text-ink-400">
-            Select a barangay, use Device GPS, or click/drag the red pin to set exact coordinates
+            Selecting a barangay above pins its center — drag the red pin or use GPS to fine-tune
           </div>
         </div>
         <button
@@ -189,19 +204,6 @@ export default function LocationPinPicker({
         >
           📍 Use Device GPS
         </button>
-      </div>
-
-      <div>
-        <label className="block text-[11px] font-bold text-ink-700 mb-1">
-          Barangay (type to autofill or choose from dropdown)
-        </label>
-        <BarangaySelect
-          value={barangayInput}
-          placeholder="Start typing or select a Cebu City barangay..."
-          className="!py-2.5 !text-xs"
-          onChange={(val) => setBarangayInput(val)}
-          onSelect={handleBarangaySelect}
-        />
       </div>
 
       {gpsStatus && (
@@ -219,14 +221,15 @@ export default function LocationPinPicker({
         )}
         {mapState === "error" && (
           <div className="absolute inset-0 flex items-center justify-center bg-slate-100 text-xs text-ink-600 px-4 text-center">
-            MapLibre WebGL could not initialize — select a barangay above or use Device GPS.
+            MapLibre WebGL could not initialize — autofill a barangay above or use Device GPS.
           </div>
         )}
       </div>
 
       <div className="flex items-center justify-between text-[11px] text-ink-500 pt-1 border-t border-slate-200/80 font-mono">
         <span>
-          Coordinates: {pin.latitude.toFixed(4)}° N, {pin.longitude.toFixed(4)}° E
+          {barangay ? `Brgy. ${barangay} · ` : ""}
+          {pin.latitude.toFixed(4)}° N, {pin.longitude.toFixed(4)}° E
         </span>
         <span className="text-emerald-700 font-sans font-bold">
           ✓ MapLibre GL · GPS Ready

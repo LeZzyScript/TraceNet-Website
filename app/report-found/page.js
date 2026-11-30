@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import DashboardShell from "@/components/DashboardShell";
 import { Card } from "@/components/ui/Card";
 import { Field, Input, Textarea, Select, FileUpload } from "@/components/ui/Input";
+import BarangaySelect from "@/components/ui/BarangaySelect";
 import LocationPinPicker from "@/components/ui/LocationPinPicker";
 import PhotoPreviewGrid from "@/components/ui/PhotoPreviewGrid";
 import Button from "@/components/ui/Button";
@@ -14,6 +15,7 @@ import { isFirebaseConfigured } from "@/lib/firebase";
 import { submitWebReport } from "@/lib/liveData";
 import { isCloudinaryConfigured, uploadPhoto } from "@/lib/cloudinary";
 import { validateReportEvidence } from "@/lib/aiMatcher";
+import { CEBU_CITY_CENTER, getBarangayCoords } from "@/lib/geo";
 
 const BODY_BUILDS = ["Slim", "Average", "Athletic", "Heavy"];
 
@@ -39,8 +41,8 @@ export default function ReportFoundPage() {
     eventTime: "",
     location: "",
     barangay: "",
-    latitude: 10.321,
-    longitude: 123.921,
+    latitude: CEBU_CITY_CENTER.latitude,
+    longitude: CEBU_CITY_CENTER.longitude,
     description: "",
     shelteredAt: "",
     reporterName: "",
@@ -364,11 +366,27 @@ export default function ReportFoundPage() {
             </div>
 
             <Field label="Location found">
-              <Input
-                value={formData.location}
-                onChange={(e) => setFormData({ ...formData, location: e.target.value })}
-                placeholder="Ex. Brgy. Mabolo, Cebu City"
+              <BarangaySelect
+                value={formData.barangay}
+                placeholder="Start typing a barangay..."
                 required
+                onChange={(val) =>
+                  setFormData((prev) => ({
+                    ...prev,
+                    barangay: val,
+                    location: val.trim() ? `Brgy. ${val.trim()}, Cebu City` : "",
+                  }))
+                }
+                onSelect={(selectedBrgy) => {
+                  const coords = getBarangayCoords(selectedBrgy);
+                  setFormData((prev) => ({
+                    ...prev,
+                    barangay: selectedBrgy,
+                    latitude: coords ? coords.latitude : prev.latitude,
+                    longitude: coords ? coords.longitude : prev.longitude,
+                    location: `Brgy. ${selectedBrgy}, Cebu City`,
+                  }));
+                }}
               />
             </Field>
 
@@ -449,14 +467,14 @@ export default function ReportFoundPage() {
                       required
                     />
                   </Field>
-                  <Field label="Your barangay / address">
-                    <Input
+                  <Field label="Your barangay">
+                    <BarangaySelect
                       value={formData.reporterBarangay}
-                      onChange={(e) =>
-                        setFormData({ ...formData, reporterBarangay: e.target.value })
-                      }
-                      placeholder="Ex. Brgy. Mabolo, Cebu City"
+                      placeholder="Start typing a barangay..."
                       required
+                      onChange={(val) =>
+                        setFormData((prev) => ({ ...prev, reporterBarangay: val }))
+                      }
                     />
                   </Field>
                 </div>

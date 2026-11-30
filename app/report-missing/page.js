@@ -15,6 +15,7 @@ import { isFirebaseConfigured } from "@/lib/firebase";
 import { submitWebReport } from "@/lib/liveData";
 import { isCloudinaryConfigured, uploadPhoto } from "@/lib/cloudinary";
 import { validateReportEvidence } from "@/lib/aiMatcher";
+import { CEBU_CITY_CENTER, getBarangayCoords } from "@/lib/geo";
 
 const BODY_BUILDS = ["Slim", "Average", "Athletic", "Heavy"];
 
@@ -29,8 +30,8 @@ const EMPTY_FORM = {
   hair: "",
   distinguishingMarks: "",
   lastSeenLocation: "",
-  latitude: 10.308,
-  longitude: 123.875,
+  latitude: CEBU_CITY_CENTER.latitude,
+  longitude: CEBU_CITY_CENTER.longitude,
   clothingDescription: "",
   dateMissing: "",
   timeMissing: "",
@@ -50,15 +51,20 @@ export default function ReportMissingPage() {
   const [formData, setFormData] = useState(EMPTY_FORM);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [prefilled, setPrefilled] = useState(false);
-  const [locationManual, setLocationManual] = useState(false);
 
   useEffect(() => {
     if (prefilled || (!user && !profile)) return;
+    const profBrgy = profile?.barangay || "";
+    const coords = profBrgy ? getBarangayCoords(profBrgy) : null;
     setFormData((prev) => ({
       ...prev,
       reporterName: prev.reporterName || profile?.name || user?.displayName || "",
       contactNumber: prev.contactNumber || profile?.contactNumber || "",
-      barangay: prev.barangay || profile?.barangay || "",
+      barangay: prev.barangay || profBrgy,
+      lastSeenLocation:
+        prev.lastSeenLocation || (profBrgy ? `Brgy. ${profBrgy}, Cebu City` : ""),
+      latitude: !prev.barangay && coords ? coords.latitude : prev.latitude,
+      longitude: !prev.barangay && coords ? coords.longitude : prev.longitude,
     }));
     setPrefilled(true);
   }, [user, profile, prefilled]);
@@ -313,15 +319,27 @@ export default function ReportMissingPage() {
             </div>
 
             <Field label="Last known location">
-              <Input
-                value={formData.lastSeenLocation}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setLocationManual(val.trim().length > 0);
-                  setFormData({ ...formData, lastSeenLocation: val });
-                }}
-                placeholder="Ex. Near Colon Street, Cebu City"
+              <BarangaySelect
+                value={formData.barangay}
+                placeholder="Start typing a barangay..."
                 required
+                onChange={(val) =>
+                  setFormData((prev) => ({
+                    ...prev,
+                    barangay: val,
+                    lastSeenLocation: val.trim() ? `Brgy. ${val.trim()}, Cebu City` : "",
+                  }))
+                }
+                onSelect={(selectedBrgy) => {
+                  const coords = getBarangayCoords(selectedBrgy);
+                  setFormData((prev) => ({
+                    ...prev,
+                    barangay: selectedBrgy,
+                    latitude: coords ? coords.latitude : prev.latitude,
+                    longitude: coords ? coords.longitude : prev.longitude,
+                    lastSeenLocation: `Brgy. ${selectedBrgy}, Cebu City`,
+                  }));
+                }}
               />
             </Field>
 
@@ -336,7 +354,7 @@ export default function ReportMissingPage() {
                     latitude,
                     longitude,
                     barangay: barangay || prev.barangay,
-                    lastSeenLocation: locationManual ? prev.lastSeenLocation : locationText,
+                    lastSeenLocation: locationText,
                   }))
                 }
               />
@@ -413,6 +431,16 @@ export default function ReportMissingPage() {
               <BarangaySelect
                 value={formData.barangay}
                 onChange={(value) => setFormData((f) => ({ ...f, barangay: value }))}
+                onSelect={(selectedBrgy) => {
+                  const coords = getBarangayCoords(selectedBrgy);
+                  setFormData((prev) => ({
+                    ...prev,
+                    barangay: selectedBrgy,
+                    latitude: coords ? coords.latitude : prev.latitude,
+                    longitude: coords ? coords.longitude : prev.longitude,
+                    lastSeenLocation: `Brgy. ${selectedBrgy}, Cebu City`,
+                  }));
+                }}
               />
             </Field>
           </Card>
