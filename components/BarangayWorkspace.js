@@ -16,6 +16,7 @@ import {
   deleteAnnouncement,
   deleteBarangayStaffAccount,
   deleteReport,
+  escalateMatchToCcpo,
   flagReport,
   forwardReport,
   publishAnnouncement,
@@ -26,7 +27,7 @@ import {
   subscribeBarangayStaff,
   updateBarangayStaffAccount,
 } from "@/lib/liveData";
-import { barangayMetrics, toBarangayRow } from "@/lib/reportMapper";
+import { aiScanLock, barangayMetrics, toBarangayRow } from "@/lib/reportMapper";
 import { NameFields, ContactInput } from "@/components/ui/PersonFields";
 import { EMPTY_NAME, composeFullName, nameParts, validateContact, validateNameParts } from "@/lib/validation";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
@@ -58,6 +59,57 @@ function reportActionState(r) {
     canFlag: !flagged && !forwarded && !closed,
     canForward: verified && !forwarded && !flagged && !closed,
   };
+}
+
+function matchTierLabel(m) {
+  if (m.status === "confirmed") return { text: "Confirmed", cls: "bg-emerald-100 text-emerald-800 border-emerald-300" };
+  if ((m.confidence || 0) >= 85) return { text: "High Likelihood", cls: "bg-emerald-100 text-emerald-800 border-emerald-300" };
+  return { text: "Possible Match", cls: "bg-amber-100 text-amber-800 border-amber-300" };
+}
+
+function matchStatusLabel(m) {
+  if (m.status === "confirmed") return "Confirmed";
+  if (m.escalatedToCcpo) return `With ${formatStation(m.escalatedToStation).short || "CCPO"}`;
+  if (m.status === "needs_review") return "Needs Review";
+  return "Pending Review";
+}
+
+/** The "AI Match (80% Face + 20% Description)" score banner used in Alerts and Inspect. */
+function AiMatchBanner({ match, compact = false }) {
+  const tier = matchTierLabel(match);
+  const formula =
+    match.formula ||
+    `0.80 × ${match.facialScore ?? 0}% (Face) + 0.20 × ${match.textScore ?? 0}% (Description)`;
+  return (
+    <div
+      className={`bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-between gap-3 shadow-xs ${
+        compact ? "px-4 py-3" : "px-5 py-4"
+      }`}
+    >
+      <div className="flex items-center gap-3 min-w-0">
+        <span className="w-3 h-3 rounded-full bg-emerald-600 animate-pulse shrink-0" />
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-emerald-900 font-extrabold text-xs sm:text-sm">
+              AI Match (80% Face + 20% Description)
+            </span>
+            <span className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${tier.cls}`}>
+              {tier.text}
+            </span>
+            {match.nameConflict && (
+              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-red-100 text-red-800 border border-red-300">
+                ⚠ Name conflict – check
+              </span>
+            )}
+          </div>
+          <div className="text-[11px] text-emerald-700 mt-0.5 break-words">{formula}</div>
+        </div>
+      </div>
+      <div className={`${compact ? "text-xl" : "text-2xl"} font-head font-extrabold text-emerald-700 shrink-0`}>
+        {match.confidence}%
+      </div>
+    </div>
+  );
 }
 
 const GREYED =
@@ -533,18 +585,61 @@ export default function BarangayWorkspace({ mode = "worker" }) {
     });
   }
 
-  function handleConfirmMatch(matchId, label) {
-    runAction(
-      () => reviewMatch(matchId, "confirmed", actor),
-      `AI match confirmed for ${label}. Reporter and CCPO can now see it.`
-    );
+  function handleConfirmMatch(item) {
+    const label = item.missingReport?.name || item.match.id;
+    askConfirm({
+      title: "Confirm this AI match?",
+      body: (
+        <>
+          <p>
+            <strong>{item.missingReport?.name || "Missing person"}</strong> ↔{" "}
+            <strong>{item.sightingReport?.name || "Sighting"}</strong> · AI score{" "}
+            <strong>{item.match.confidence}%</strong>.
+          </p>
+          <p>
+            Only confirm if you are sure the photos show the same person. The reporter and CCPO will
+            be notified.
+          </p>
+        </>
+      ),
+      confirmLabel: "Yes, confirm match",
+      tone: "success",
+      run: () => reviewMatch(item.match.id, "confirmed", actor),
+      success: `AI match confirmed for ${label}. Reporter and CCPO can now see it.`,
+    });
   }
 
-  function handleDismissMatch(matchId, label) {
-    runAction(
-      () => reviewMatch(matchId, "needs_review", actor),
-      `Match for ${label} sent back for manual review.`
-    );
+  function handleEscalateMatch(item) {
+    const routed =
+      stationForBarangay(item.missingReport?.barangay) ||
+      stationForBarangay(item.sightingReport?.barangay);
+    if (!routed) {
+      showNotification("Neither report has a Cebu City barangay, so this match can't be routed to a station.");
+      return;
+    }
+    askConfirm({
+      title: "Send this match to CCPO for review?",
+      body: (
+        <>
+          <p>
+            Use this when you can&apos;t tell for sure if it&apos;s the same person. CCPO officers at{" "}
+            <strong>{routed.station.short}</strong> ({routed.station.street}) compare the faces
+            feature-by-feature (FISWG) and confirm or reject the match.
+          </p>
+          <p className="text-slate-400">
+            AI score {item.match.confidence}% · {item.missingReport?.name || "Missing person"} ↔{" "}
+            {item.sightingReport?.name || "Sighting"}
+          </p>
+        </>
+      ),
+      reasonLabel: "Note for CCPO (optional)",
+      defaultReason: "",
+      confirmLabel: `Send to ${routed.station.short}`,
+      tone: "primary",
+      run: (note) =>
+        escalateMatchToCcpo(item.match, item.missingReport, item.sightingReport, actor, note),
+      success: `Match sent to ${routed.station.short} for FISWG review.`,
+    });
   }
 
   async function handleRunAiScanForReport(docId) {
@@ -555,13 +650,9 @@ export default function BarangayWorkspace({ mode = "worker" }) {
       const created = await runAiScanAndPersistMatches(target, allReports, matches, 70);
       showNotification(
         created.length
-          ? `AI Scan queued ${created.length} candidate match(es) for review.`
-          : "AI Scan complete — no new candidate matches (existing ones are in Alerts)."
+          ? `AI Scan found ${created.length} new candidate match(es) — results are shown below.`
+          : "AI Scan complete — no new candidate matches."
       );
-      if (created.length > 0) {
-        setSelectedAlertId(created[0].id);
-        setActiveView("alerts");
-      }
     } catch {
       showNotification("Could not complete AI Scan right now.");
     } finally {
@@ -575,7 +666,14 @@ export default function BarangayWorkspace({ mode = "worker" }) {
     try {
       let totalCreated = 0;
       const existing = [...matches];
-      for (const target of scopedReports.filter((r) => r.type === "missing")) {
+      const targets = scopedReports.filter(
+        (r) => r.type === "missing" && aiScanLock(r, allReports).canScan
+      );
+      if (targets.length === 0) {
+        showNotification("All reports are already scanned — nothing new to compare yet.");
+        return;
+      }
+      for (const target of targets) {
         const created = await runAiScanAndPersistMatches(target, allReports, existing, 70);
         totalCreated += created.length;
         for (const c of created) {
@@ -1230,6 +1328,13 @@ export default function BarangayWorkspace({ mode = "worker" }) {
 
                     {(() => {
                       const st = reportActionState(selectedReport);
+                      const rawReport = allReports.find((x) => x.id === selectedReport.docId);
+                      const scan = aiScanLock(rawReport, allReports);
+                      const reportMatches = barangayMatches.filter(
+                        ({ match }) =>
+                          match.missingReportId === selectedReport.docId ||
+                          match.sightingReportId === selectedReport.docId
+                      );
                       const routed = stationForBarangay(selectedReport.rawBarangay);
                       const assigned = selectedReport.assignedStation
                         ? formatStation(selectedReport.assignedStation)
@@ -1297,18 +1402,79 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                             </button>
                             <button
                               type="button"
-                              disabled={busy || !live}
+                              disabled={busy || !live || !scan.canScan}
                               onClick={() => handleRunAiScanForReport(selectedReport.docId)}
-                              className="bg-blue-50 hover:bg-blue-100 disabled:opacity-50 text-[#1967D2] border border-blue-200 font-bold text-xs py-2.5 px-3 rounded-xl transition-colors cursor-pointer"
+                              title={scan.reason || "Compare this report against all reports with DeepFace (80/20)"}
+                              className={`bg-blue-50 hover:bg-blue-100 text-[#1967D2] border border-blue-200 font-bold text-xs py-2.5 px-3 rounded-xl transition-colors cursor-pointer ${GREYED}`}
                             >
-                              ✨ Run AI Scan
+                              {scan.canScan ? (scan.scanned ? "✨ Re-run AI Scan" : "✨ Run AI Scan") : "✓ AI Scanned"}
                             </button>
                           </div>
                           {!st.verified && !st.flagged && !st.closed && (
                             <p className="text-[11px] text-slate-400 -mt-2">
-                              Workflow: approve &amp; verify → forward to the CCPO station. AI scan can run any time.
+                              Workflow: approve &amp; verify → forward to the CCPO station.
                             </p>
                           )}
+
+                          <div className="rounded-xl border border-slate-200/80 p-3 space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                                AI match results
+                              </span>
+                              {scan.reason && (
+                                <span className="text-[11px] text-slate-400">{scan.reason}</span>
+                              )}
+                            </div>
+                            {reportMatches.length === 0 ? (
+                              <p className="text-xs text-slate-500">
+                                {busy
+                                  ? "Scanning…"
+                                  : scan.scanned
+                                  ? "No likely match found (no candidate scored 60% or higher)."
+                                  : "Not scanned yet. Press Run AI Scan to compare this report with DeepFace."}
+                              </p>
+                            ) : (
+                              reportMatches.map((item) => {
+                                const other =
+                                  selectedReport.type === "sighting" ? item.missingReport : item.sightingReport;
+                                return (
+                                  <div key={item.match.id} className="space-y-2">
+                                    <AiMatchBanner match={item.match} compact />
+                                    <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                                      <div className="flex items-center gap-2 min-w-0">
+                                        <Avatar
+                                          photoUrl={other?.photoUrl}
+                                          initials={(other?.name || "??").slice(0, 2).toUpperCase()}
+                                          className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center font-extrabold text-[11px] text-[#0B2240] shrink-0"
+                                        />
+                                        <div className="min-w-0 text-xs">
+                                          <div className="font-bold text-[#0B2240] truncate">
+                                            {other?.name || "Unknown"}{" "}
+                                            <span className="font-medium text-slate-400">
+                                              · {other?.type === "sighting" ? "Sighting" : "Missing"} report
+                                            </span>
+                                          </div>
+                                          <div className="text-[11px] text-slate-400 truncate">
+                                            {matchStatusLabel(item.match)} · {other?.location || "—"}
+                                          </div>
+                                        </div>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSelectedAlertId(item.match.id);
+                                          setActiveView("alerts");
+                                        }}
+                                        className="text-xs font-bold text-[#1967D2] bg-blue-50 hover:bg-[#1967D2] hover:text-white border border-blue-200/80 px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
+                                      >
+                                        Review in Alerts →
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
 
                           {isAdminPortal && isBarangayAdmin && (
                             <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3 space-y-2.5">
@@ -1555,16 +1721,14 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                           className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
                             match.status === "confirmed"
                               ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                              : match.escalatedToCcpo
+                              ? "bg-blue-50 text-[#1967D2] border border-blue-200"
                               : match.status === "needs_review"
                               ? "bg-slate-100 text-slate-600"
                               : "bg-amber-50 text-amber-700 border border-amber-200"
                           }`}
                         >
-                          {match.status === "confirmed"
-                            ? "Confirmed"
-                            : match.status === "needs_review"
-                            ? "Manual Review"
-                            : "Pending Review"}
+                          {matchStatusLabel(match)}
                         </span>
                       </div>
                       <div className="font-bold text-xs text-[#0B2240] truncate">
@@ -1590,39 +1754,7 @@ export default function BarangayWorkspace({ mode = "worker" }) {
               <div className="lg:col-span-7">
                 {selectedAlertItem && (
                   <div className="space-y-4">
-                    <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-5 py-4 flex items-center justify-between shadow-xs">
-                      <div className="flex items-center gap-3">
-                        <span className="w-3 h-3 rounded-full bg-emerald-600 animate-pulse" />
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-emerald-900 font-extrabold text-xs sm:text-sm">
-                              AI Match (80% Face + 20% Description)
-                            </span>
-                            <span
-                              className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${
-                                selectedAlertItem.match.confidence >= 85
-                                  ? "bg-emerald-100 text-emerald-800 border-emerald-300"
-                                  : "bg-amber-100 text-amber-800 border-amber-300"
-                              }`}
-                            >
-                              {selectedAlertItem.match.confidence >= 85 ? "High Likelihood" : "Possible Match"}
-                            </span>
-                            {selectedAlertItem.match.nameConflict && (
-                              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-red-100 text-red-800 border border-red-300">
-                                ⚠ Name conflict – check
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-emerald-700 mt-0.5">
-                            {selectedAlertItem.match.formula ||
-                              `0.80 × ${selectedAlertItem.match.facialScore ?? 0}% (Face) + 0.20 × ${selectedAlertItem.match.textScore ?? 0}% (Description)`}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="text-2xl font-head font-extrabold text-emerald-700">
-                        {selectedAlertItem.match.confidence}%
-                      </div>
-                    </div>
+                    <AiMatchBanner match={selectedAlertItem.match} />
 
                     <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-5">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1665,40 +1797,55 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            handleConfirmMatch(
-                              selectedAlertItem.match.id,
-                              selectedAlertItem.missingReport?.name || selectedAlertItem.match.id
-                            )
-                          }
-                          className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs py-3 rounded-xl shadow-xs transition-colors cursor-pointer"
-                        >
-                          ✓ Confirm Match &amp; Notify
-                        </button>
-                        <Link
-                          href={`/match-alert?id=${selectedAlertItem.match.id}`}
-                          className="bg-blue-50 hover:bg-blue-100 text-[#1967D2] border border-blue-200 font-bold text-xs py-3 rounded-xl text-center transition-colors"
-                        >
-                          🔍 Open Full Comparison
-                        </Link>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            handleDismissMatch(
-                              selectedAlertItem.match.id,
-                              selectedAlertItem.missingReport?.name || selectedAlertItem.match.id
-                            )
-                          }
-                          className="bg-slate-100 hover:bg-slate-200 disabled:opacity-60 text-slate-700 font-bold text-xs py-3 rounded-xl transition-colors cursor-pointer"
-                        >
-                          Send for Manual Review
-                        </button>
-                      </div>
+                      {(() => {
+                        const m = selectedAlertItem.match;
+                        const confirmed = m.status === "confirmed";
+                        const escalated = m.escalatedToCcpo;
+                        const stationShort = formatStation(m.escalatedToStation).short || "CCPO";
+                        return (
+                          <>
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                              <button
+                                type="button"
+                                disabled={busy || confirmed}
+                                onClick={() => handleConfirmMatch(selectedAlertItem)}
+                                title={confirmed ? "Already confirmed" : undefined}
+                                className={`bg-emerald-600 hover:bg-emerald-700 text-white border border-transparent font-bold text-xs py-3 rounded-xl shadow-xs transition-colors cursor-pointer ${GREYED}`}
+                              >
+                                {confirmed ? "✓ Match Confirmed" : "✓ Confirm Match & Notify"}
+                              </button>
+                              <Link
+                                href={`/match-alert?id=${m.id}`}
+                                className="bg-blue-50 hover:bg-blue-100 text-[#1967D2] border border-blue-200 font-bold text-xs py-3 rounded-xl text-center transition-colors"
+                              >
+                                🔍 Open Full Comparison
+                              </Link>
+                              <button
+                                type="button"
+                                disabled={busy || confirmed || escalated}
+                                onClick={() => handleEscalateMatch(selectedAlertItem)}
+                                title={
+                                  confirmed
+                                    ? "Already confirmed"
+                                    : escalated
+                                    ? "Already sent to CCPO"
+                                    : "Not sure? Let CCPO verify the faces feature-by-feature (FISWG)"
+                                }
+                                className={`bg-[#0B2240] hover:bg-[#16355D] text-white border border-transparent font-bold text-xs py-3 rounded-xl transition-colors cursor-pointer ${GREYED}`}
+                              >
+                                {escalated ? `✓ With ${stationShort}` : "Send to CCPO for Review →"}
+                              </button>
+                            </div>
+                            <p className="text-[11px] text-slate-400 -mt-2">
+                              {confirmed
+                                ? "Confirmed — the reporter and CCPO can see this match."
+                                : escalated
+                                ? `Sent to ${stationShort} for FISWG side-by-side verification. CCPO will confirm or reject it.`
+                                : "Sure it's the same person? Confirm it. Not sure? Send it to CCPO — their officers verify the faces feature-by-feature (FISWG) and decide."}
+                            </p>
+                          </>
+                        );
+                      })()}
                     </div>
                   </div>
                 )}

@@ -8,6 +8,7 @@ import DataModeBanner from "@/components/DataModeBanner";
 import { useLiveCases } from "@/lib/useLiveCases";
 import { reviewMatch, runAiScanAndPersistMatches } from "@/lib/liveData";
 import { FISWG_FEATURES, FISWG_TIERS, recommendFiswgTier } from "@/lib/aiMatcher";
+import { formatStation, isReportForStation } from "@/lib/ccpoStations";
 
 function Avatar({ photoUrl, initials, className }) {
   if (photoUrl) {
@@ -31,6 +32,9 @@ function CCPOAlertsInner() {
     matches,
   } = useLiveCases(["ccpo_admin", "ccpo_officer"]);
 
+  const myStation = formatStation(profile?.station, "");
+  const hasStation = myStation.number != null;
+  const [scope, setScope] = useState("station");
   const [filter, setFilter] = useState("all");
   const [selectedId, setSelectedId] = useState(initialMatchId);
   const [fiswgTier, setFiswgTier] = useState(null);
@@ -48,6 +52,8 @@ function CCPOAlertsInner() {
     setTimeout(() => setToast(""), 3500);
   }
 
+  // "My station" inbox: matches a barangay sent to this station for FISWG review, plus
+  // matches on reports the barangays forwarded to this station.
   const enriched = useMemo(() => {
     if (!live) return [];
     return matches
@@ -57,8 +63,24 @@ function CCPOAlertsInner() {
         missing: allReports.find((r) => r.id === m.missingReportId) || null,
         sighting: allReports.find((r) => r.id === m.sightingReportId) || null,
       }))
-      .sort((a, b) => (b.match.confidence || 0) - (a.match.confidence || 0));
-  }, [live, matches, allReports]);
+      .filter((item) => {
+        if (!hasStation || scope !== "station") return true;
+        const m = item.match;
+        if (m.escalatedToCcpo && m.escalatedToStationNumber != null) {
+          return m.escalatedToStationNumber === myStation.number;
+        }
+        return (
+          (item.missing && isReportForStation(item.missing, profile?.station)) ||
+          (item.sighting && isReportForStation(item.sighting, profile?.station))
+        );
+      })
+      .sort(
+        (a, b) =>
+          Number(b.match.escalatedToCcpo && b.match.status !== "confirmed") -
+            Number(a.match.escalatedToCcpo && a.match.status !== "confirmed") ||
+          (b.match.confidence || 0) - (a.match.confidence || 0)
+      );
+  }, [live, matches, allReports, hasStation, scope, myStation.number, profile?.station]);
 
   const filtered = useMemo(() => {
     return enriched.filter(({ match }) => {
@@ -164,6 +186,33 @@ function CCPOAlertsInner() {
         loginHref="/ccpo/login"
       />
 
+      {hasStation && (
+        <div className="bg-white border border-slate-200/80 rounded-2xl p-3 mb-3 flex flex-wrap items-center gap-2 shadow-xs">
+          <div className="flex gap-1 bg-slate-100/80 p-1 rounded-xl">
+            {[
+              { id: "station", label: `${myStation.short} inbox` },
+              { id: "city", label: "Citywide" },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setScope(t.id)}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  scope === t.id ? "bg-[#0B2240] text-white shadow-xs" : "text-slate-600 hover:bg-white/60"
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <span className="text-[11px] text-slate-500">
+            {scope === "station"
+              ? "Matches barangays sent to your station for FISWG review, and matches on cases forwarded to you."
+              : "All AI match candidates across Cebu City."}
+          </span>
+        </div>
+      )}
+
       <div className="bg-white border border-slate-200/80 rounded-2xl p-4 mb-5 flex flex-wrap items-center justify-between gap-3 shadow-xs">
         <div className="flex flex-wrap gap-1.5 bg-slate-100/80 p-1 rounded-xl">
           {[
@@ -264,6 +313,11 @@ function CCPOAlertsInner() {
                     Brgy. {missing?.barangay || "Unassigned"} · Sighted at{" "}
                     {sighting?.location || sighting?.barangay || "Cebu City"}
                   </div>
+                  {match.escalatedToCcpo && (
+                    <div className="mt-2 inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#0B2240] text-white">
+                      Sent by Brgy. {match.escalatedFromBarangay || "—"} for FISWG review
+                    </div>
+                  )}
                   {match.citizenFeedback && (
                     <div className="mt-2 inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-[#1967D2] border border-blue-200">
                       Citizen feedback:{" "}
@@ -310,6 +364,27 @@ function CCPOAlertsInner() {
                     {activeItem.match.confidence}%
                   </div>
                 </div>
+
+                {activeItem.match.escalatedToCcpo && (
+                  <div className="bg-blue-50 border border-blue-200 rounded-2xl px-4 py-3 text-xs text-[#0B2240] space-y-1">
+                    <div className="font-bold">
+                      Sent by Brgy. {activeItem.match.escalatedFromBarangay || "—"} to{" "}
+                      {formatStation(activeItem.match.escalatedToStation).short || "CCPO"}
+                      {activeItem.match.escalatedAt
+                        ? ` · ${activeItem.match.escalatedAt.toLocaleString()}`
+                        : ""}
+                    </div>
+                    <div className="text-slate-600">
+                      The barangay couldn&apos;t settle this match. Compare the faces with the FISWG
+                      rubric below, then confirm or mark for field review.
+                    </div>
+                    {activeItem.match.escalationNote && (
+                      <div className="italic text-slate-600">
+                        &ldquo;{activeItem.match.escalationNote}&rdquo;
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-5">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
