@@ -34,3 +34,7 @@ yarn-error.log*
 
 # local CCPO admin credentials list (never commit)
 ccpo-admin-accounts.txt
+
+# local Python environment for the AI service
+ai-service/.venv/
+__pycache__/

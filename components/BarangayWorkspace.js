@@ -555,8 +555,8 @@ export default function BarangayWorkspace({ mode = "worker" }) {
       const created = await runAiScanAndPersistMatches(target, allReports, matches, 70);
       showNotification(
         created.length
-          ? `Gated AI Scan found ${created.length} verified candidate match(es) (≥70%)!`
-          : "AI Scan complete — no verified matches ≥70% found."
+          ? `AI Scan queued ${created.length} candidate match(es) for review.`
+          : "AI Scan complete — no new candidate matches (existing ones are in Alerts)."
       );
       if (created.length > 0) {
         setSelectedAlertId(created[0].id);
@@ -587,8 +587,8 @@ export default function BarangayWorkspace({ mode = "worker" }) {
       }
       showNotification(
         totalCreated > 0
-          ? `Gated AI Scan found ${totalCreated} new verified candidate match(es) (≥70%).`
-          : "AI Scan complete — no new verified matches ≥70%."
+          ? `AI Scan queued ${totalCreated} new candidate match(es) for review.`
+          : "AI Scan complete — no new candidate matches."
       );
     } catch {
       showNotification("AI Scan failed. Please try again.");
@@ -1596,7 +1596,7 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-emerald-900 font-extrabold text-xs sm:text-sm">
-                              Gated AI Match (65% Face / 20% Physical / 15% Context)
+                              AI Match (80% Face + 20% Description)
                             </span>
                             <span
                               className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${

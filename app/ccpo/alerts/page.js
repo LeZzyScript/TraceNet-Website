@@ -134,8 +134,8 @@ function CCPOAlertsInner() {
       }
       showToast(
         createdTotal > 0
-          ? `Citywide Gated AI Scan discovered ${createdTotal} new verified candidate match(es) (≥70%).`
-          : "Citywide AI Scan complete — no new verified matches ≥70%."
+          ? `Citywide AI Scan queued ${createdTotal} new candidate match(es) for review.`
+          : "Citywide AI Scan complete — no new candidate matches."
       );
     } catch {
       showToast("AI Scan failed. Please try again.");
