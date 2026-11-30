@@ -106,12 +106,12 @@ function MatchAlertInner() {
     (weightedOverall >= 85 ? "high" : weightedOverall >= 70 ? "needs_review" : "hidden");
   const matchTierLabel =
     matchTier === "high"
-      ? "High Confidence (≥85%)"
+      ? "High Likelihood (≥85%)"
       : matchTier === "needs_review"
         ? liveBundle?.match?.matchMode === "reporter_linked"
-          ? "Needs Review · Linked by reporter, face not verified"
-          : "Needs Review"
-        : "Hidden (<70%)";
+          ? "Possible Match · Linked by reporter, face not yet scored"
+          : "Possible Match — needs official review"
+        : "Unlikely";
 
   const matchedAttributes = liveBundle?.match?.matchedAttributes?.length
     ? liveBundle.match.matchedAttributes

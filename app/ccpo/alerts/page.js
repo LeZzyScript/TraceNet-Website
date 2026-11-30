@@ -293,7 +293,7 @@ function CCPOAlertsInner() {
                             : "bg-amber-100 text-amber-800 border-amber-300"
                         }`}
                       >
-                        {activeItem.match.confidence >= 85 ? "High" : "Needs review"}
+                        {activeItem.match.confidence >= 85 ? "High Likelihood" : "Possible Match"}
                       </span>
                       {activeItem.match.nameConflict && (
                         <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-red-100 text-red-800 border border-red-300">

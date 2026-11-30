@@ -88,6 +88,7 @@ assert.equal(sameFace.facialScore, 100);
 const text = computeTextSimilarity(baseMissing, baseSighting).textScore;
 assert.equal(sameFace.baseScore, Math.round((0.8 * 100 + 0.2 * text) * 10) / 10, "0.80 × face + 0.20 × text");
 assert.equal(sameFace.matchTier, "high");
+assert.equal(sameFace.matchTierLabel, "High Likelihood");
 
 const otherFace = computeWeightedMatch(
   { ...baseMissing, faceData: faceData(embA) },
@@ -98,7 +99,10 @@ assert.equal(otherFace.visible, false);
 
 // Facial score from a DeepFace distance (same mapping as the Python service)
 assert.equal(faceSimilarityFromDistance(0), 100);
-assert.equal(faceSimilarityFromDistance(0.66), 0);
+assert.equal(faceSimilarityFromDistance(0.3), 80, "FaceNet threshold = 80% (High Likelihood boundary for the face)");
+assert.equal(faceSimilarityFromDistance(0.6), 50, "2x threshold = 50% (Possible Match lower bound)");
+assert.equal(faceSimilarityFromDistance(1), 0);
+assert.equal(faceSimilarityFromDistance(0.1283), 91.4, "Real Talamban pair distance");
 assert.equal(computeFacialSimilarity(baseMissing, { ...baseSighting, photoUrl: baseMissing.photoUrl }).score, 99.2);
 assert.equal(computeFacialSimilarity(baseMissing, baseSighting, 87.5).score, 87.5, "Service face score is used");
 

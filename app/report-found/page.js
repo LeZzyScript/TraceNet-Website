@@ -18,6 +18,11 @@ import { validateReportEvidence } from "@/lib/aiMatcher";
 import { CEBU_CITY_CENTER, getBarangayCoords } from "@/lib/geo";
 import { NameFields, ContactInput } from "@/components/ui/PersonFields";
 import { composeFullName, validateContact, validateNameParts } from "@/lib/validation";
+import MissingCasePicker, { LinkedCaseBanner } from "@/components/MissingCasePicker";
+import { ensureGuestSession } from "@/lib/liveData";
+import { doc, getDoc } from "firebase/firestore";
+import { db } from "@/lib/firebase";
+import { normalizeReport } from "@/lib/reportMapper";
 
 const BODY_BUILDS = ["Slim", "Average", "Athletic", "Heavy"];
 
@@ -29,6 +34,10 @@ export default function ReportFoundPage() {
   const [photoFiles, setPhotoFiles] = useState([]);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [prefilled, setPrefilled] = useState(false);
+  // Step 1 (like the mobile app): the citizen first picks which verified missing person
+  // they saw; the sighting is linked to that case (missingReportId).
+  const [linkedCase, setLinkedCase] = useState(null);
+  const [linkLoading, setLinkLoading] = useState(true);
   const [formData, setFormData] = useState({
     firstName: "",
     middleName: "",
@@ -69,6 +78,45 @@ export default function ReportFoundPage() {
     setPrefilled(true);
   }, [user, profile, isGuest, prefilled]);
 
+  // Deep link: /report-found?missingId=<case id> preselects the case.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get("missingId");
+    if (!id || !db) {
+      setLinkLoading(false);
+      return;
+    }
+    (async () => {
+      try {
+        await ensureGuestSession();
+        const snap = await getDoc(doc(db, "reports", id));
+        const r = snap.exists() ? normalizeReport(snap.id, snap.data()) : null;
+        if (r && r.type === "missing" && (r.status === "verified" || r.status === "forwarded")) {
+          setLinkedCase(r);
+        }
+      } catch {
+        // fall back to the picker
+      } finally {
+        setLinkLoading(false);
+      }
+    })();
+  }, []);
+
+  function selectCase(r) {
+    setLinkedCase(r);
+    setError("");
+    const url = new URL(window.location.href);
+    url.searchParams.set("missingId", r.id);
+    window.history.replaceState(null, "", url);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function changeCase() {
+    setLinkedCase(null);
+    const url = new URL(window.location.href);
+    url.searchParams.delete("missingId");
+    window.history.replaceState(null, "", url);
+  }
+
   function handleAddPhoto(file) {
     if (!file) return;
     setPhotoFiles((prev) => (prev.length >= 3 ? prev : [...prev, file]));
@@ -79,7 +127,7 @@ export default function ReportFoundPage() {
   }
 
   function getFullName() {
-    return composeFullName(formData);
+    return linkedCase?.name || composeFullName(formData);
   }
 
   function getGuestReporterParts() {
@@ -143,9 +191,8 @@ export default function ReportFoundPage() {
       }
     }
 
-    const foundNameError = validateNameParts(formData, { partial: true, label: "Found person's" });
-    if (foundNameError) {
-      setError(foundNameError);
+    if (!linkedCase) {
+      setError("Please select which missing person you saw first.");
       return;
     }
     if (!isGuest && formData.contactNumber.trim()) {
@@ -204,10 +251,8 @@ export default function ReportFoundPage() {
       const { id } = await submitWebReport(
         {
           type: "sighting",
-          name: fullName || "Unidentified person",
-          firstName: formData.firstName.trim(),
-          middleName: formData.middleName.trim(),
-          lastName: formData.lastName.trim(),
+          missingReportId: linkedCase.id,
+          name: linkedCase.name || fullName || "Unidentified person",
           age: formData.age,
           sex: formData.sex,
           height: formData.height,
@@ -273,7 +318,16 @@ export default function ReportFoundPage() {
           </div>
         )}
 
-        <Card className="p-6">
+        {linkLoading ? (
+          <Card className="p-6 text-center text-sm text-ink-400">Loading…</Card>
+        ) : !linkedCase ? (
+          <MissingCasePicker onSelect={selectCase} />
+        ) : (
+        <Card className="p-4 sm:p-6">
+          <div className="text-[11px] font-extrabold uppercase tracking-wide text-brand-600 mb-2">
+            Step 2 of 2 — Sighting details
+          </div>
+          <LinkedCaseBanner report={linkedCase} onChange={changeCase} />
           <form onSubmit={handleReviewSubmit} className="space-y-4">
             <div>
               <FileUpload
@@ -284,14 +338,6 @@ export default function ReportFoundPage() {
               />
               <PhotoPreviewGrid files={photoFiles} onRemove={handleRemovePhoto} />
             </div>
-
-            <NameFields
-              idPrefix="found"
-              optional
-              labelSuffix="(if known)"
-              value={formData}
-              onChange={(parts) => setFormData((f) => ({ ...f, ...parts }))}
-            />
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <Field label="Approximate age">
@@ -513,6 +559,7 @@ export default function ReportFoundPage() {
             </Button>
           </form>
         </Card>
+        )}
       </div>
 
       {confirmOpen && (

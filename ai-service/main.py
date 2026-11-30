@@ -180,7 +180,23 @@ def photo_urls(report: Any) -> List[str]:
 
 
 def similarity_from_distance(distance: float) -> float:
-    sim = (1.0 - distance / (FACE_THRESHOLD * 2.2)) * 100.0
+    """
+    Cosine distance -> facial similarity %, anchored to the FaceNet verification threshold
+    (Schroff et al., 2015; DeepFace Facenet512 T = 0.30) and the RRL confidence tiers
+    (High Likelihood / Possible Match / Unlikely):
+      d <= T       -> 80-100  same identity by FaceNet's decision threshold
+      T < d <= 2T  -> 50-80   possible match, for human review
+      d > 2T       ->  0-50   unlikely
+    Same mapping as lib/aiMatcher.js.
+    """
+    d = max(0.0, float(distance))
+    t = FACE_THRESHOLD
+    if d <= t:
+        sim = 100.0 - 20.0 * (d / t)
+    elif d <= 2 * t:
+        sim = 80.0 - 30.0 * ((d - t) / t)
+    else:
+        sim = 50.0 * max(0.0, (1.0 - d) / (1.0 - 2 * t))
     return round(max(0.0, min(100.0, sim)), 1)
 
 
