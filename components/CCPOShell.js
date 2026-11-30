@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import { signOutUser } from "@/lib/auth";
+import { formatStation } from "@/lib/ccpoStations";
 
 function buildNav(isCcpoAdmin) {
   const base = [
@@ -79,7 +80,7 @@ export default function CCPOShell({
   const isAuthorized = requireAdmin
     ? Boolean(user && isCcpoAdmin)
     : Boolean(user && (isCcpoAdmin || isCcpoOfficer));
-  const stationName = profile?.station || "CCPO Headquarters";
+  const station = formatStation(profile?.station);
   const nav = buildNav(isCcpoAdmin || requireAdmin);
   const officerName = user
     ? profile?.name || user.displayName || (isCcpoAdmin ? "CCPO Station Admin" : "CCPO Officer")
@@ -164,10 +165,18 @@ export default function CCPOShell({
       </div>
 
       <div className="px-4 pt-4 pb-2 space-y-1.5">
-        <div className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 flex items-center gap-2">
-          <span className={`w-2 h-2 rounded-full ${user ? "bg-emerald-400 animate-pulse" : "bg-amber-400"}`} />
-          <span className="text-[11px] font-semibold text-slate-300 truncate">
-            {user ? stationName : "No Active Session"}
+        <div
+          className="bg-white/5 border border-white/10 rounded-xl px-3 py-2 flex items-center gap-2"
+          title={user ? [station.label, station.area].filter(Boolean).join(" · ") : undefined}
+        >
+          <span className={`w-2 h-2 shrink-0 rounded-full ${user ? "bg-emerald-400 animate-pulse" : "bg-amber-400"}`} />
+          <span className="min-w-0 leading-tight">
+            <span className="block text-[11px] font-bold text-slate-200 truncate">
+              {user ? station.short : "No Active Session"}
+            </span>
+            {user && station.street && (
+              <span className="block text-[10px] text-slate-400 truncate">{station.street}</span>
+            )}
           </span>
         </div>
         {user && (

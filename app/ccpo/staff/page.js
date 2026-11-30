@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import CCPOShell from "@/components/CCPOShell";
 import { useAuth } from "@/components/AuthProvider";
 import { createCcpoOfficerAccount, friendlyAuthError } from "@/lib/auth";
+import { formatStation } from "@/lib/ccpoStations";
 import {
   deleteCcpoOfficerAccount,
   subscribeCcpoStaff,
@@ -14,6 +15,7 @@ export default function CCPOStationStaffPage() {
   const { user, profile, role } = useAuth();
   const isCcpoAdmin = role === "ccpo_admin";
   const assignedStation = profile?.station || "";
+  const stationShort = formatStation(assignedStation, "CCPO Station").short;
 
   const [officers, setOfficers] = useState([]);
   const [form, setForm] = useState({
@@ -127,7 +129,7 @@ export default function CCPOStationStaffPage() {
   return (
     <CCPOShell
       requireAdmin
-      title={`${assignedStation || "CCPO Station"} — Officer Accounts`}
+      title={`${stationShort} — Officer Accounts`}
       subtitle="CCPO Station Admin Only · Manage Police Officers for Your Station"
     >
       {toast && (
@@ -154,7 +156,7 @@ export default function CCPOStationStaffPage() {
               <h2 className="text-sm font-extrabold text-[#0B2240]">
                 {editing
                   ? `Edit Officer — ${editing.name}`
-                  : `Create Officer Account (${assignedStation})`}
+                  : `Create Officer Account (${stationShort})`}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 Accounts created here are scoped strictly to {assignedStation} (CCPO Officer role).

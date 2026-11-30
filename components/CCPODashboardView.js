@@ -8,6 +8,7 @@ import DataModeBanner from "@/components/DataModeBanner";
 import { useLiveCases } from "@/lib/useLiveCases";
 import { subscribeCcpoStaff } from "@/lib/liveData";
 import { ccpoMetrics, toCcpoRow } from "@/lib/reportMapper";
+import { formatStation } from "@/lib/ccpoStations";
 
 export default function CCPODashboardView({ mode = "officer" }) {
   const router = useRouter();
@@ -105,15 +106,16 @@ export default function CCPODashboardView({ mode = "officer" }) {
     );
   }
 
-  const stationLabel = profile?.station || "CCPO Headquarters";
+  const station = formatStation(profile?.station);
+  const stationPlace = [station.street, station.area].filter((v, i, a) => v && a.indexOf(v) === i).join(", ");
 
   return (
     <CCPOShell
       requireAdmin={isAdminPortal}
-      title={isAdminPortal ? `${stationLabel} — Station Admin Dashboard` : "CCPO Officer Dashboard"}
+      title={isAdminPortal ? `${station.short} — Station Admin Dashboard` : "CCPO Officer Dashboard"}
       subtitle={
         isAdminPortal
-          ? "CCPO Station Admin · Citywide Case Oversight, AI Verification & Station Officer Governance"
+          ? `${stationPlace ? `${stationPlace} · ` : ""}Citywide Case Oversight, AI Verification & Station Officer Governance`
           : "Cebu City Police Office · Real-Time Missing Persons Operations"
       }
     >
