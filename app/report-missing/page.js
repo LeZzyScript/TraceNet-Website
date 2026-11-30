@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import DashboardShell from "@/components/DashboardShell";
+import RoleShell from "@/components/RoleShell";
 import { Card, SectionLabel } from "@/components/ui/Card";
 import { Field, Input, Textarea, Select, FileUpload } from "@/components/ui/Input";
 import BarangaySelect from "@/components/ui/BarangaySelect";
@@ -18,8 +18,12 @@ import { validateReportEvidence } from "@/lib/aiMatcher";
 import { CEBU_CITY_CENTER, getBarangayCoords } from "@/lib/geo";
 import { NameFields, ContactInput } from "@/components/ui/PersonFields";
 import {
+  AGE_MAX,
+  AGE_MIN,
   composeFullName,
   nameParts as profileNameParts,
+  sanitizeAgeInput,
+  validateAge,
   validateContact,
   validateNameParts,
 } from "@/lib/validation";
@@ -114,12 +118,17 @@ export default function ReportMissingPage() {
       return;
     }
     if (!user || user.isAnonymous) {
-      setError("Please sign in with a citizen account to submit a missing person report.");
+      setError("Please sign in to submit a missing person report.");
       return;
     }
     const personError = validateNameParts(formData, { label: "Missing person's" });
     if (personError) {
       setError(personError);
+      return;
+    }
+    const ageError = validateAge(formData.age, { required: true, label: "Age" });
+    if (ageError) {
+      setError(ageError);
       return;
     }
     const reporterError = validateNameParts(getReporterParts(), { label: "Your" });
@@ -218,7 +227,11 @@ export default function ReportMissingPage() {
   }
 
   return (
-    <DashboardShell>
+    <RoleShell
+      barangayNav="reports"
+      title="Report a Missing Person"
+      subtitle="Submit a citizen or walk-in official missing person report"
+    >
       <div className="max-w-2xl mx-auto">
         <h1 className="font-head font-extrabold text-2xl text-navy-900 mb-1">
           Report a missing person
@@ -262,13 +275,15 @@ export default function ReportMissingPage() {
             />
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <Field label="Age">
+              <Field label="Age (1–100)">
                 <Input
                   type="number"
-                  min="0"
-                  max="120"
+                  inputMode="numeric"
+                  min={AGE_MIN}
+                  max={AGE_MAX}
+                  step="1"
                   value={formData.age}
-                  onChange={(e) => setFormData({ ...formData, age: e.target.value })}
+                  onChange={(e) => setFormData({ ...formData, age: sanitizeAgeInput(e.target.value) })}
                   placeholder="Ex. 24"
                   required
                 />
@@ -556,6 +571,6 @@ export default function ReportMissingPage() {
           </div>
         </div>
       )}
-    </DashboardShell>
+    </RoleShell>
   );
 }

@@ -1,21 +1,18 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import CCPOShell from "@/components/CCPOShell";
 import DataModeBanner from "@/components/DataModeBanner";
 import { useLiveCases } from "@/lib/useLiveCases";
-import { resolveReport, updateReportDetails } from "@/lib/liveData";
+import {
+  dispatchInterAgencyAlert,
+  resolveReport,
+  subscribeCcpoStaff,
+  updateReportDetails,
+} from "@/lib/liveData";
 import { toCcpoRow } from "@/lib/reportMapper";
 import { formatStation, isReportForStation } from "@/lib/ccpoStations";
-
-const CCPO_OFFICERS = [
-  "P/Capt. R. Dizon (Station 10)",
-  "P/Lt. M. Aquino (Station 4)",
-  "P/SSgt. J. Villanueva (Station 2)",
-  "P/Cpl. A. Mendoza (Station 9)",
-  "P/MSgt. E. Bautista (WCPD)",
-];
 
 export default function CCPOCasesPage() {
   const {
@@ -26,6 +23,7 @@ export default function CCPOCasesPage() {
     error,
     user,
     profile,
+    role,
     reports: liveReports,
     matchByReport,
   } = useLiveCases(["ccpo_admin", "ccpo_officer"]);
@@ -33,6 +31,8 @@ export default function CCPOCasesPage() {
   const myStation = formatStation(profile?.station, "");
   const hasStation = myStation.number != null;
   const [scope, setScope] = useState("station");
+  const [stationOfficers, setStationOfficers] = useState([]);
+  const [previewPhoto, setPreviewPhoto] = useState(null);
 
   const [activeTab, setActiveTab] = useState("all");
   const [search, setSearch] = useState("");
@@ -43,9 +43,39 @@ export default function CCPOCasesPage() {
   const [showBlotter, setShowBlotter] = useState(false);
   const [actionError, setActionError] = useState("");
 
+  useEffect(() => {
+    if (!live || !profile?.station) {
+      setStationOfficers([]);
+      return undefined;
+    }
+    return subscribeCcpoStaff(
+      profile.station,
+      (rows) => {
+        const eligible = rows.filter((u) => {
+          const r = String(u.role || "").toLowerCase();
+          const active = String(u.status || "active").toLowerCase() !== "suspended";
+          const addedByAdmin = Boolean(u.createdByUid || u.createdByName);
+          return r === "ccpo_officer" && active && addedByAdmin;
+        });
+        setStationOfficers(eligible);
+      },
+      () => setStationOfficers([])
+    );
+  }, [live, profile?.station]);
+
+  const officerOptions = useMemo(
+    () =>
+      stationOfficers.map((u) => {
+        const label = [u.rank, u.name || u.email].filter(Boolean).join(" ");
+        return u.badgeNumber ? `${label} (#${u.badgeNumber})` : label;
+      }),
+    [stationOfficers]
+  );
+
   function openCaseModal(c) {
     setSelectedCase(c);
-    setEditOfficer(c.officer || CCPO_OFFICERS[0]);
+    const current = c.officer && c.officer !== "Unassigned" ? c.officer : "";
+    setEditOfficer(current || officerOptions[0] || "");
     setEditNotes(c.notes || "");
     setShowBlotter(false);
   }
@@ -80,10 +110,30 @@ export default function CCPOCasesPage() {
     showToast(`Updated Officer (${editOfficer}) & Investigation Notes for ${c.id}.`);
   }
 
-  function handleBroadcastAlert(c) {
-    showToast(
-      `📢 Inter-Agency Alert broadcast for ${c.name} (${c.id}) to 11 CCPO Stations & 80 Barangays!`
-    );
+  async function handleBroadcastAlert(c) {
+    setActionError("");
+    if (!live) {
+      setActionError("Sign in with a CCPO account to broadcast inter-agency alerts.");
+      return;
+    }
+    const targetBrgy = String(c.barangay || "").replace(/^Brgy\.\s*/i, "").trim();
+    try {
+      await dispatchInterAgencyAlert(
+        {
+          title: `Inter-Agency Alert — ${c.name} (${c.id})`,
+          body: `Immediate coordination requested for ${c.name} (${c.id}) last seen in ${c.barangay}. Assigned Officer: ${c.officer}.`,
+          caseRef: c.id,
+          targetBarangays: targetBrgy ? [targetBrgy, "ALL"] : ["ALL"],
+          sourceStation: profile?.station || "CCPO Headquarters",
+        },
+        { uid: user?.uid, name: profile?.name || user?.displayName || user?.email }
+      );
+      showToast(
+        `📢 Inter-Agency Alert dispatched for ${c.name} (${c.id}) to CCPO Stations & Barangays!`
+      );
+    } catch {
+      setActionError("Could not broadcast inter-agency alert. Please try again.");
+    }
   }
 
   // "My station" = reports barangays forwarded to this station's jurisdiction.
@@ -249,9 +299,20 @@ export default function CCPOCasesPage() {
                   <td className="py-3.5 px-5 font-mono font-bold text-slate-500">{c.id}</td>
                   <td className="py-3.5 px-5">
                     <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center font-extrabold text-[11px] text-[#0B2240] shrink-0">
-                        {c.initials}
-                      </div>
+                      {c.photoUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewPhoto({ url: c.photoUrl, name: c.name, id: c.id })}
+                          className="w-10 h-10 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shrink-0 hover:ring-2 hover:ring-[#1967D2] transition-all cursor-pointer"
+                          title="Preview photo"
+                        >
+                          <img src={c.photoUrl} alt={c.name} className="w-full h-full object-cover" />
+                        </button>
+                      ) : (
+                        <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center font-extrabold text-[11px] text-[#0B2240] shrink-0">
+                          {c.initials}
+                        </div>
+                      )}
                       <div>
                         <div className="font-bold text-[#0B2240]">{c.name}</div>
                         <div className="text-[11px] text-slate-400">Officer: {c.officer}</div>
@@ -341,32 +402,75 @@ export default function CCPOCasesPage() {
 
             {!showBlotter ? (
               <div className="space-y-4 text-xs">
-                <div className="grid grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200/80">
-                  <div>
-                    <span className="text-slate-400 block mb-1">Current Status</span>
-                    <span className="font-bold text-[#0B2240] text-sm">{selectedCase.status}</span>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block mb-1">AI Match Score (80/20)</span>
-                    <span className="font-extrabold text-[#1967D2] text-sm">{selectedCase.score}</span>
+                <div className="flex items-center gap-4 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
+                  {selectedCase.photoUrl ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewPhoto({
+                          url: selectedCase.photoUrl,
+                          name: selectedCase.name,
+                          id: selectedCase.id,
+                        })
+                      }
+                      className="w-20 h-20 rounded-xl overflow-hidden border border-slate-200 bg-white shrink-0 hover:ring-2 hover:ring-[#1967D2] cursor-pointer"
+                      title="Click to enlarge photo"
+                    >
+                      <img
+                        src={selectedCase.photoUrl}
+                        alt={selectedCase.name}
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
+                  ) : (
+                    <div className="w-20 h-20 rounded-xl bg-slate-200/70 border border-slate-200 flex flex-col items-center justify-center shrink-0">
+                      <span className="font-extrabold text-sm text-[#0B2240]">
+                        {selectedCase.initials}
+                      </span>
+                      <span className="text-[10px] text-slate-500 mt-0.5">No photo</span>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-2 gap-3 flex-1">
+                    <div>
+                      <span className="text-slate-400 block mb-1">Current Status</span>
+                      <span className="font-bold text-[#0B2240] text-sm">{selectedCase.status}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 block mb-1">AI Match Score (80/20)</span>
+                      <span className="font-extrabold text-[#1967D2] text-sm">{selectedCase.score}</span>
+                    </div>
                   </div>
                 </div>
 
                 <div>
                   <label className="font-bold text-slate-700 block mb-1.5">
-                    Assigned Investigating Officer
+                    Assigned Investigating Officer (Admin-Added Station Officers)
                   </label>
-                  <select
-                    value={editOfficer}
-                    onChange={(e) => setEditOfficer(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-[#0B2240]"
-                  >
-                    {CCPO_OFFICERS.map((off) => (
-                      <option key={off} value={off}>
-                        {off}
-                      </option>
-                    ))}
-                  </select>
+                  {officerOptions.length === 0 ? (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-[11px] text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        No station officers added by your Station Admin yet.
+                      </span>
+                      {role === "ccpo_admin" && (
+                        <Link href="/ccpo/staff" className="font-bold text-[#1967D2] underline">
+                          Add Officers →
+                        </Link>
+                      )}
+                    </div>
+                  ) : (
+                    <select
+                      value={editOfficer}
+                      onChange={(e) => setEditOfficer(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-[#0B2240]"
+                    >
+                      <option value="">Unassigned</option>
+                      {officerOptions.map((off) => (
+                        <option key={off} value={off}>
+                          {off}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
 
                 <div>
@@ -463,6 +567,38 @@ export default function CCPOCasesPage() {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {previewPhoto && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPreviewPhoto(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+              <div className="text-xs font-extrabold text-[#0B2240] truncate">
+                {previewPhoto.name} ({previewPhoto.id})
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewPhoto(null)}
+                className="w-7 h-7 rounded-lg bg-slate-100 text-slate-600 hover:text-slate-900 font-bold text-xs cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="bg-slate-950 flex items-center justify-center max-h-[70vh]">
+              <img
+                src={previewPhoto.url}
+                alt={previewPhoto.name}
+                className="max-h-[70vh] w-auto object-contain"
+              />
+            </div>
           </div>
         </div>
       )}

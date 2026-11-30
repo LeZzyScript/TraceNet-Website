@@ -7,7 +7,7 @@ import CCPOShell from "@/components/CCPOShell";
 import DataModeBanner from "@/components/DataModeBanner";
 import { useLiveCases } from "@/lib/useLiveCases";
 import { reviewMatch, runAiScanAndPersistMatches } from "@/lib/liveData";
-import { FISWG_FEATURES, FISWG_TIERS, recommendFiswgTier } from "@/lib/aiMatcher";
+import { FISWG_FEATURES, FISWG_TIERS, matchLikelihoodStyle, recommendFiswgTier } from "@/lib/aiMatcher";
 import { formatStation, isReportForStation } from "@/lib/ccpoStations";
 
 function Avatar({ photoUrl, initials, className }) {
@@ -44,7 +44,11 @@ function CCPOAlertsInner() {
   const [toast, setToast] = useState("");
 
   const actor = user
-    ? { uid: user.uid, name: profile?.name || user.displayName || user.email }
+    ? {
+        uid: user.uid,
+        name: profile?.name || user.displayName || user.email,
+        station: profile?.station || "",
+      }
     : null;
 
   function showToast(msg) {
@@ -121,14 +125,23 @@ function CCPOAlertsInner() {
     if (!activeItem || !live || busy) return;
     setBusy(true);
     try {
-      await reviewMatch(activeItem.match.id, decision, actor, {
-        fiswgTier: activeTier,
-        fiswgFeatures: selectedFeatures,
-        reviewerNotes,
-      });
+      await reviewMatch(
+        activeItem.match.id,
+        decision,
+        actor,
+        {
+          fiswgTier: activeTier,
+          fiswgFeatures: selectedFeatures,
+          reviewerNotes,
+        },
+        {
+          missingReport: activeItem.missing,
+          sightingReport: activeItem.sighting,
+        }
+      );
       showToast(
         decision === "confirmed"
-          ? "AI match officially confirmed with FISWG rubric and broadcast to reporter & barangay."
+          ? "AI match officially confirmed — reporting user and barangay have been notified."
           : "AI match marked for manual field review."
       );
     } catch {
@@ -332,22 +345,20 @@ function CCPOAlertsInner() {
           </div>
 
           <div className="lg:col-span-7">
-            {activeItem && (
+            {activeItem && (() => {
+              const style = matchLikelihoodStyle(activeItem.match.confidence, activeItem.match.status);
+              return (
               <div className="space-y-4">
-                <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-5 py-4 flex items-center justify-between shadow-xs">
+                <div className={`${style.banner} border rounded-2xl px-5 py-4 flex items-center justify-between shadow-xs`}>
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-emerald-900 font-extrabold text-xs sm:text-sm">
+                      <span className={`${style.title} font-extrabold text-xs sm:text-sm`}>
                         AI Candidate Match (80% Face + 20% Description)
                       </span>
                       <span
-                        className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${
-                          activeItem.match.confidence >= 85
-                            ? "bg-emerald-100 text-emerald-800 border-emerald-300"
-                            : "bg-amber-100 text-amber-800 border-amber-300"
-                        }`}
+                        className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${style.badge}`}
                       >
-                        {activeItem.match.confidence >= 85 ? "High Likelihood" : "Possible Match"}
+                        {style.label}
                       </span>
                       {activeItem.match.nameConflict && (
                         <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-red-100 text-red-800 border border-red-300">
@@ -355,12 +366,12 @@ function CCPOAlertsInner() {
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-emerald-700 mt-0.5">
+                    <div className={`text-[11px] ${style.sub} mt-0.5`}>
                       {activeItem.match.formula ||
                         `0.80 × ${activeItem.match.facialScore ?? 0}% (Face) + 0.20 × ${activeItem.match.textScore ?? 0}% (Description)`}
                     </div>
                   </div>
-                  <div className="text-2xl font-head font-extrabold text-emerald-700">
+                  <div className={`text-2xl font-head font-extrabold ${style.scoreText}`}>
                     {activeItem.match.confidence}%
                   </div>
                 </div>
@@ -504,7 +515,8 @@ function CCPOAlertsInner() {
                   </div>
                 </div>
               </div>
-            )}
+              );
+            })()}
           </div>
         </div>
       )}

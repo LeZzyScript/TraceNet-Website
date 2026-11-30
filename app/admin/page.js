@@ -11,6 +11,7 @@ import { changeCitizenPassword, friendlyAuthError, validateStrongPassword } from
 import {
   ROLE_GROUPS,
   ROLE_OPTIONS,
+  deleteUsersByRole,
   savePlatformSetting,
   setUserStatus,
   subscribeAllUsers,
@@ -37,6 +38,7 @@ const AUDIT_LABELS = {
   account_edited: "edited",
   role_changed: "changed the role of",
   setting_changed: "changed a setting",
+  bulk_users_deleted: "bulk-deleted accounts",
 };
 
 function StatusBadge({ status }) {
@@ -96,6 +98,7 @@ export default function AdminPage() {
   const [roleFilter, setRoleFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
+  const [bulkDeleteRole, setBulkDeleteRole] = useState("citizen");
 
   const [editing, setEditing] = useState(null); // draft of the account being edited
   const [confirm, setConfirm] = useState(null);
@@ -273,6 +276,14 @@ export default function AdminPage() {
 
   async function runConfirm() {
     if (!confirm) return;
+    if (confirm.kind === "bulk-delete-role") {
+      const ok = await run(
+        () => deleteUsersByRole(confirm.roleValue, users, reason, actor),
+        `Deleted all ${confirm.count} ${confirm.roleLabel} account(s).`
+      );
+      if (ok) setConfirm(null);
+      return;
+    }
     const { user: u, status } = confirm;
     const verb = { suspended: "suspended", rejected: "rejected", active: u.status === "pending" ? "approved" : "reactivated" }[status];
     const ok = await run(() => setUserStatus(u, status, reason, actor), `${u.name} ${verb}.`);
@@ -462,6 +473,59 @@ export default function AdminPage() {
               placeholder="🔍 Search name / email..."
               className="w-full sm:w-72 px-3.5 py-2 text-base sm:text-xs bg-slate-50 border border-slate-200 rounded-xl focus:bg-white focus:outline-none focus:border-[#1967D2]"
             />
+          </div>
+
+          <div className="bg-rose-50/60 border border-rose-200/80 rounded-2xl p-3.5 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="text-xs">
+              <div className="font-extrabold text-rose-900">Bulk Delete Users by Role</div>
+              <div className="text-[11px] text-rose-700/80">
+                Permanently remove all user profiles for a selected role (your own Admin account is always protected).
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={bulkDeleteRole}
+                onChange={(e) => setBulkDeleteRole(e.target.value)}
+                className="bg-white border border-rose-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 focus:outline-none focus:border-rose-500"
+              >
+                {ROLE_OPTIONS.map((r) => {
+                  const n = users.filter((u) => u.role === r.value && u.id !== user?.uid).length;
+                  return (
+                    <option key={r.value} value={r.value}>
+                      {r.label} ({n})
+                    </option>
+                  );
+                })}
+              </select>
+              <button
+                type="button"
+                disabled={
+                  busy ||
+                  users.filter((u) => u.role === bulkDeleteRole && u.id !== user?.uid).length === 0
+                }
+                onClick={() => {
+                  const meta = ROLE_OPTIONS.find((r) => r.value === bulkDeleteRole);
+                  const count = users.filter(
+                    (u) => u.role === bulkDeleteRole && u.id !== user?.uid
+                  ).length;
+                  setReason("");
+                  setConfirm({
+                    kind: "bulk-delete-role",
+                    roleValue: bulkDeleteRole,
+                    roleLabel: meta?.label || bulkDeleteRole,
+                    count,
+                    title: `Delete all ${count} ${meta?.label || bulkDeleteRole} user(s)?`,
+                    body: `This will permanently delete ${count} ${meta?.label || bulkDeleteRole} profile document(s) from Firestore. This cannot be undone.`,
+                    label: `Delete ${count} Account(s)`,
+                    tone: "danger",
+                    needsReason: true,
+                  });
+                }}
+                className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+              >
+                🗑 Delete All in Role
+              </button>
+            </div>
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">

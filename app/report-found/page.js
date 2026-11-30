@@ -17,7 +17,15 @@ import { isCloudinaryConfigured, uploadPhoto } from "@/lib/cloudinary";
 import { validateReportEvidence } from "@/lib/aiMatcher";
 import { CEBU_CITY_CENTER, getBarangayCoords } from "@/lib/geo";
 import { NameFields, ContactInput } from "@/components/ui/PersonFields";
-import { composeFullName, validateContact, validateNameParts } from "@/lib/validation";
+import {
+  AGE_MAX,
+  AGE_MIN,
+  composeFullName,
+  sanitizeAgeInput,
+  validateAge,
+  validateContact,
+  validateNameParts,
+} from "@/lib/validation";
 import MissingCasePicker, { LinkedCaseBanner } from "@/components/MissingCasePicker";
 import { ensureGuestSession } from "@/lib/liveData";
 import { doc, getDoc } from "firebase/firestore";
@@ -203,6 +211,12 @@ export default function ReportFoundPage() {
       }
     }
 
+    const ageError = validateAge(formData.age, { required: false, label: "Approximate age" });
+    if (ageError) {
+      setError(ageError);
+      return;
+    }
+
     const matchedSightingBrgy = CEBU_CITY_BARANGAYS.find(
       (b) => b.toLowerCase() === formData.barangay.trim().toLowerCase()
     );
@@ -340,13 +354,15 @@ export default function ReportFoundPage() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <Field label="Approximate age">
+              <Field label="Approximate age (1–100)">
                 <Input
                   type="number"
-                  min="0"
-                  max="120"
+                  inputMode="numeric"
+                  min={AGE_MIN}
+                  max={AGE_MAX}
+                  step="1"
                   value={formData.age}
-                  onChange={(e) => setFormData({ ...formData, age: e.target.value })}
+                  onChange={(e) => setFormData({ ...formData, age: sanitizeAgeInput(e.target.value) })}
                   placeholder="Ex. 34"
                 />
               </Field>

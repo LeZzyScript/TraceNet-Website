@@ -74,22 +74,27 @@ export default function AlertsPage() {
     for (const m of matches) {
       const mine = myReportMap.get(m.missingReportId) || myReportMap.get(m.sightingReportId);
       if (!mine) continue;
-      const statusSuffix =
-        m.status === "confirmed"
-          ? "Confirmed by authorities"
-          : m.citizenFeedback === "possible_match"
-          ? "Reported as possible match — awaiting official confirmation"
-          : m.citizenFeedback === "not_a_match"
-          ? "Marked as not a match — sent to officials"
-          : "Tap to review side-by-side comparison";
+      const isConfirmed = m.status === "confirmed";
+      const confirmer = m.confirmedByStation || m.confirmedByName || "CCPO / Barangay Authorities";
+      const statusSuffix = isConfirmed
+        ? `Officially confirmed by ${confirmer} — tap to view confirmed match details`
+        : m.citizenFeedback === "possible_match"
+        ? "Reported as possible match — awaiting official confirmation"
+        : m.citizenFeedback === "not_a_match"
+        ? "Marked as not a match — sent to officials"
+        : "Tap to review side-by-side comparison";
+      const alertTime = (isConfirmed ? m.confirmedAt || m.reviewedAt : null) || m.createdAt;
       items.push({
         id: `match-${m.id}-${m.status}-${m.citizenFeedback || "none"}`,
         category: "match",
-        title: `AI match candidate (${Math.round(m.confidence || 0)}% confidence) for ${mine.name}`,
+        confirmed: isConfirmed,
+        title: isConfirmed
+          ? `✓ Official Match Confirmed — ${mine.name} (${Math.round(m.confidence || 0)}%)`
+          : `AI match candidate (${Math.round(m.confidence || 0)}% confidence) for ${mine.name}`,
         description: statusSuffix,
         location: mine.location || `Brgy. ${mine.barangay}, Cebu City`,
-        time: relativeTime(m.createdAt),
-        timestamp: m.createdAt?.getTime() || 0,
+        time: relativeTime(alertTime),
+        timestamp: alertTime?.getTime() || 0,
         href: `/match-alert?id=${m.id}`,
       });
     }

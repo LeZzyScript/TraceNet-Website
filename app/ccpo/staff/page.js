@@ -54,6 +54,73 @@ export default function CCPOStationStaffPage() {
     );
   }, [isCcpoAdmin, assignedStation]);
 
+  async function handleSeedSampleOfficers() {
+    if (!isCcpoAdmin || !assignedStation || busy) return;
+    setError("");
+    setBusy(true);
+    const stNum = formatStation(assignedStation, "").number || 1;
+    const samples = [
+      {
+        firstName: "Marco",
+        middleName: "Reyes",
+        lastName: "Villamor",
+        email: `station${stNum}.officer1`,
+        password: `officer${stNum}123`,
+        rank: "Police Corporal",
+        badgeNumber: `PNP-${stNum}011`,
+        contactNumber: "09171001001",
+      },
+      {
+        firstName: "Elena",
+        middleName: "Cruz",
+        lastName: "Bautista",
+        email: `station${stNum}.officer2`,
+        password: `officer${stNum}123`,
+        rank: "Police Staff Sergeant",
+        badgeNumber: `PNP-${stNum}022`,
+        contactNumber: "09171001002",
+      },
+      {
+        firstName: "Rafael",
+        middleName: "Tan",
+        lastName: "Mendoza",
+        email: `station${stNum}.officer3`,
+        password: `officer${stNum}123`,
+        rank: "Police Master Sergeant",
+        badgeNumber: `PNP-${stNum}033`,
+        contactNumber: "09171001003",
+      },
+    ];
+    let created = 0;
+    let skipped = 0;
+    try {
+      for (const s of samples) {
+        try {
+          await createCcpoOfficerAccount({
+            ...s,
+            name: composeFullName(s),
+            station: assignedStation,
+            createdByUid: user?.uid,
+            createdByName: actor?.name,
+          });
+          created += 1;
+        } catch (err) {
+          if (err?.code === "auth/email-already-in-use") skipped += 1;
+          else throw err;
+        }
+      }
+      showToast(
+        created > 0
+          ? `Added ${created} sample officer account(s) for ${stationShort}${skipped ? ` (${skipped} already existed)` : ""}.`
+          : `Sample officers for ${stationShort} already exist.`
+      );
+    } catch (err) {
+      setError(friendlyAuthError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleCreateOfficer(e) {
     e.preventDefault();
     if (!isCcpoAdmin || !assignedStation) return;
@@ -339,13 +406,23 @@ export default function CCPOStationStaffPage() {
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-extrabold text-[#0B2240]">
-                Station Personnel ({officers.length})
-              </h2>
-              <span className="text-[11px] font-semibold text-slate-400">
-                Scoped to {assignedStation}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-extrabold text-[#0B2240]">
+                  Station Personnel ({officers.length})
+                </h2>
+                <span className="text-[11px] font-semibold text-slate-400">
+                  Scoped to {assignedStation}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleSeedSampleOfficers}
+                className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-[11px] font-bold text-[#0B2240] cursor-pointer"
+              >
+                + Add Sample Officers
+              </button>
             </div>
 
             {officers.length === 0 ? (

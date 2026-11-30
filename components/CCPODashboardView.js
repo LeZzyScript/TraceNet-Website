@@ -6,8 +6,12 @@ import { useRouter } from "next/navigation";
 import CCPOShell from "@/components/CCPOShell";
 import DataModeBanner from "@/components/DataModeBanner";
 import { useLiveCases } from "@/lib/useLiveCases";
-import { subscribeCcpoStaff } from "@/lib/liveData";
-import { ccpoMetrics, toCcpoRow } from "@/lib/reportMapper";
+import {
+  dispatchInterAgencyAlert,
+  subscribeCcpoStaff,
+  subscribeInterAgencyAlerts,
+} from "@/lib/liveData";
+import { ccpoMetrics, relativeTime, toCcpoRow } from "@/lib/reportMapper";
 import { formatStation } from "@/lib/ccpoStations";
 
 export default function CCPODashboardView({ mode = "officer" }) {
@@ -19,6 +23,7 @@ export default function CCPODashboardView({ mode = "officer" }) {
     live,
     loading,
     error,
+    user,
     profile,
     role,
     reports: liveReports,
@@ -26,9 +31,11 @@ export default function CCPODashboardView({ mode = "officer" }) {
   } = useLiveCases(isAdminPortal ? ["ccpo_admin"] : ["ccpo_admin", "ccpo_officer"]);
 
   const [stationOfficers, setStationOfficers] = useState([]);
+  const [previewPhoto, setPreviewPhoto] = useState(null);
   const [coordination, setCoordination] = useState([]);
+  const [dispatchBusy, setDispatchBusy] = useState(false);
   const [showDispatchModal, setShowDispatchModal] = useState(false);
-  const [targetBrgy, setTargetBrgy] = useState("Brgy. Guadalupe");
+  const [targetBrgy, setTargetBrgy] = useState("ALL");
   const [caseRef, setCaseRef] = useState("");
   const [alertMessage, setAlertMessage] = useState(
     "Deploy patrol unit and coordinate with barangay desk for immediate verification."
@@ -75,20 +82,40 @@ export default function CCPODashboardView({ mode = "officer" }) {
     };
   }, [live, liveReports]);
 
-  function handleDispatchAlert(e) {
+  useEffect(() => {
+    if (!live) {
+      setCoordination([]);
+      return undefined;
+    }
+    return subscribeInterAgencyAlerts(
+      (rows) => setCoordination(rows),
+      () => setCoordination([])
+    );
+  }, [live]);
+
+  async function handleDispatchAlert(e) {
     e.preventDefault();
-    setCoordination((prev) => [
-      {
-        id: Date.now(),
-        text: `Alert dispatched to ${targetBrgy} — ${caseRef}: ${alertMessage}`,
-        time: "Just now",
-        badge: "Dispatched",
-        badgeClass: "bg-blue-50 text-[#1967D2] border border-blue-200",
-      },
-      ...prev,
-    ]);
-    setCaseRef("");
-    setShowDispatchModal(false);
+    if (!live || dispatchBusy) return;
+    setDispatchBusy(true);
+    try {
+      const cleanedTarget = String(targetBrgy || "ALL")
+        .replace(/^Brgy\.\s*/i, "")
+        .trim();
+      await dispatchInterAgencyAlert(
+        {
+          title: caseRef ? `CCPO Alert — Case ${caseRef}` : "CCPO Inter-Agency Coordination Alert",
+          body: alertMessage,
+          caseRef,
+          targetBarangays: cleanedTarget ? [cleanedTarget] : ["ALL"],
+          sourceStation: profile?.station || "CCPO Headquarters",
+        },
+        { uid: user?.uid, name: profile?.name || user?.displayName || user?.email }
+      );
+      setCaseRef("");
+      setShowDispatchModal(false);
+    } finally {
+      setDispatchBusy(false);
+    }
   }
 
   if (!isAdminPortal && configured && !authLoading && role === "ccpo_admin") {
@@ -262,7 +289,13 @@ export default function CCPODashboardView({ mode = "officer" }) {
               Real-time missing person reports &amp; 80/20 AI similarity scores across Cebu City
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Link
+              href="/report-missing"
+              className="px-3 py-1.5 rounded-lg bg-[#1967D2] hover:bg-[#1454B0] text-white text-xs font-bold shadow-xs"
+            >
+              + Report Missing
+            </Link>
             {isAdminPortal && (
               <Link
                 href="/ccpo/staff"
@@ -305,9 +338,20 @@ export default function CCPODashboardView({ mode = "officer" }) {
                 <tr key={c.docId || c.id} className="hover:bg-slate-50/80 transition-colors">
                   <td className="py-3.5 px-5">
                     <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center font-extrabold text-[11px] text-[#0B2240] shrink-0">
-                        {c.initials}
-                      </div>
+                      {c.photoUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewPhoto({ url: c.photoUrl, name: c.name, id: c.id })}
+                          className="w-10 h-10 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shrink-0 hover:ring-2 hover:ring-[#1967D2] transition-all cursor-pointer"
+                          title="Preview photo"
+                        >
+                          <img src={c.photoUrl} alt={c.name} className="w-full h-full object-cover" />
+                        </button>
+                      ) : (
+                        <div className="w-10 h-10 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center font-extrabold text-[11px] text-[#0B2240] shrink-0">
+                          {c.initials}
+                        </div>
+                      )}
                       <div>
                         <Link
                           href="/ccpo/cases"
@@ -381,35 +425,85 @@ export default function CCPODashboardView({ mode = "officer" }) {
 
         {coordination.length === 0 ? (
           <div className="p-4 rounded-xl bg-slate-50/70 border border-dashed border-slate-200 text-xs text-slate-500 text-center">
-            No dispatches sent in this session yet. Click <strong>+ Dispatch Alert</strong> to log a
-            cross-barangay coordination directive.
+            No inter-agency alerts dispatched yet. Click <strong>+ Dispatch Alert</strong> to send a
+            live coordination directive to Cebu City barangays.
           </div>
         ) : (
           <div className="space-y-2.5">
-            {coordination.map((item) => (
-              <div
-                key={item.id}
-                className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
-              >
-                <div className="flex items-start sm:items-center gap-3 text-slate-700">
-                  <span className="w-7 h-7 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0">
-                    📡
-                  </span>
-                  <div>
-                    <div className="font-semibold text-slate-800">{item.text}</div>
-                    <div className="text-[11px] text-slate-400 mt-0.5">{item.time}</div>
-                  </div>
-                </div>
-                <span
-                  className={`self-start sm:self-center text-[11px] font-bold px-3 py-1 rounded-full shrink-0 ${item.badgeClass}`}
+            {coordination.slice(0, 8).map((item) => {
+              const ackCount = Array.isArray(item.acknowledgedBy) ? item.acknowledgedBy.length : 0;
+              const targetLabel = (item.targetBarangays || []).includes("ALL")
+                ? "All 80 Barangays"
+                : (item.targetBarangays || []).map((b) => `Brgy. ${b}`).join(", ");
+              return (
+                <div
+                  key={item.id}
+                  className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
                 >
-                  {item.badge}
-                </span>
-              </div>
-            ))}
+                  <div className="flex items-start sm:items-center gap-3 text-slate-700">
+                    <span className="w-7 h-7 rounded-lg bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                      📡
+                    </span>
+                    <div>
+                      <div className="font-bold text-slate-900">
+                        {item.title} <span className="font-normal text-slate-500">→ {targetLabel}</span>
+                      </div>
+                      <div className="text-slate-700 mt-0.5">{item.body}</div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        {item.sourceStation || "CCPO"} · {relativeTime(item.createdAt)}
+                        {ackCount > 0
+                          ? ` · Acknowledged by ${item.acknowledgedBy.map((a) => a.barangay).join(", ")}`
+                          : ""}
+                      </div>
+                    </div>
+                  </div>
+                  <span
+                    className={`self-start sm:self-center text-[11px] font-bold px-3 py-1 rounded-full shrink-0 border ${
+                      ackCount > 0
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        : "bg-blue-50 text-[#1967D2] border-blue-200"
+                    }`}
+                  >
+                    {ackCount > 0 ? `✓ Ack (${ackCount})` : "Dispatched"}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
+
+      {previewPhoto && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPreviewPhoto(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+              <div className="text-xs font-extrabold text-[#0B2240] truncate">
+                {previewPhoto.name} ({previewPhoto.id})
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewPhoto(null)}
+                className="w-7 h-7 rounded-lg bg-slate-100 text-slate-600 hover:text-slate-900 font-bold text-xs cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="bg-slate-950 flex items-center justify-center max-h-[70vh]">
+              <img
+                src={previewPhoto.url}
+                alt={previewPhoto.name}
+                className="max-h-[70vh] w-auto object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {showDispatchModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">

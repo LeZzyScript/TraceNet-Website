@@ -12,6 +12,7 @@ import {
   friendlyAuthError,
 } from "@/lib/auth";
 import {
+  acknowledgeInterAgencyAlert,
   approveReport,
   deleteAnnouncement,
   deleteBarangayStaffAccount,
@@ -25,9 +26,11 @@ import {
   setReportStatus,
   subscribeAnnouncementsFrom,
   subscribeBarangayStaff,
+  subscribeInterAgencyAlerts,
   updateBarangayStaffAccount,
 } from "@/lib/liveData";
-import { aiScanLock, barangayMetrics, toBarangayRow } from "@/lib/reportMapper";
+import { matchLikelihoodStyle } from "@/lib/aiMatcher";
+import { barangayMetrics, toBarangayRow } from "@/lib/reportMapper";
 import { NameFields, ContactInput } from "@/components/ui/PersonFields";
 import { EMPTY_NAME, composeFullName, nameParts, validateContact, validateNameParts } from "@/lib/validation";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
@@ -74,27 +77,26 @@ function matchStatusLabel(m) {
   return "Pending Review";
 }
 
-/** The "AI Match (80% Face + 20% Description)" score banner used in Alerts and Inspect. */
 function AiMatchBanner({ match, compact = false }) {
-  const tier = matchTierLabel(match);
+  const style = matchLikelihoodStyle(match.confidence, match.status);
   const formula =
     match.formula ||
     `0.80 × ${match.facialScore ?? 0}% (Face) + 0.20 × ${match.textScore ?? 0}% (Description)`;
   return (
     <div
-      className={`bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center justify-between gap-3 shadow-xs ${
+      className={`${style.banner} border rounded-2xl flex items-center justify-between gap-3 shadow-xs ${
         compact ? "px-4 py-3" : "px-5 py-4"
       }`}
     >
       <div className="flex items-center gap-3 min-w-0">
-        <span className="w-3 h-3 rounded-full bg-emerald-600 animate-pulse shrink-0" />
+        <span className={`w-3 h-3 rounded-full ${style.dot} animate-pulse shrink-0`} />
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-emerald-900 font-extrabold text-xs sm:text-sm">
+            <span className={`${style.title} font-extrabold text-xs sm:text-sm`}>
               AI Match (80% Face + 20% Description)
             </span>
-            <span className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${tier.cls}`}>
-              {tier.text}
+            <span className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${style.badge}`}>
+              {style.label}
             </span>
             {match.nameConflict && (
               <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-red-100 text-red-800 border border-red-300">
@@ -102,10 +104,10 @@ function AiMatchBanner({ match, compact = false }) {
               </span>
             )}
           </div>
-          <div className="text-[11px] text-emerald-700 mt-0.5 break-words">{formula}</div>
+          <div className={`text-[11px] ${style.sub} mt-0.5 break-words`}>{formula}</div>
         </div>
       </div>
-      <div className={`${compact ? "text-xl" : "text-2xl"} font-head font-extrabold text-emerald-700 shrink-0`}>
+      <div className={`${compact ? "text-xl" : "text-2xl"} font-head font-extrabold ${style.scoreText} shrink-0`}>
         {match.confidence}%
       </div>
     </div>
@@ -221,6 +223,7 @@ export default function BarangayWorkspace({ mode = "worker" }) {
   const [announcementTitle, setAnnouncementTitle] = useState("");
   const [announcementBody, setAnnouncementBody] = useState("");
   const [announcements, setAnnouncements] = useState([]);
+  const [ccpoAlerts, setCcpoAlerts] = useState([]);
   const [announcementTargets, setAnnouncementTargets] = useState([]);
   const [announcementPriority, setAnnouncementPriority] = useState("Normal");
   const [targetQuery, setTargetQuery] = useState("");
@@ -300,6 +303,27 @@ export default function BarangayWorkspace({ mode = "worker" }) {
   useEffect(() => {
     if (assignedBarangay) setAnnouncementTargets((t) => (t.length ? t : [assignedBarangay]));
   }, [assignedBarangay]);
+
+  useEffect(() => {
+    if (!live) {
+      setCcpoAlerts([]);
+      return undefined;
+    }
+    return subscribeInterAgencyAlerts(
+      (rows) => {
+        const norm = String(assignedBarangay || "").trim().toLowerCase();
+        const mine = rows.filter((a) => {
+          const targets = Array.isArray(a.targetBarangays) ? a.targetBarangays : [];
+          return targets.some((t) => {
+            const tv = String(t || "").trim().toLowerCase();
+            return tv === "all" || (norm && tv === norm);
+          });
+        });
+        setCcpoAlerts(mine);
+      },
+      () => setCcpoAlerts([])
+    );
+  }, [live, assignedBarangay]);
 
   const scopedReports = useMemo(() => {
     if (!live) return [];
@@ -667,10 +691,10 @@ export default function BarangayWorkspace({ mode = "worker" }) {
       let totalCreated = 0;
       const existing = [...matches];
       const targets = scopedReports.filter(
-        (r) => r.type === "missing" && aiScanLock(r, allReports).canScan
+        (r) => r.type === "missing" && r.status !== "resolved" && r.status !== "dismissed"
       );
       if (targets.length === 0) {
-        showNotification("All reports are already scanned — nothing new to compare yet.");
+        showNotification("No open missing-person reports to scan.");
         return;
       }
       for (const target of targets) {
@@ -939,6 +963,60 @@ export default function BarangayWorkspace({ mode = "worker" }) {
 
       {activeView === "dashboard" && (
         <div className="space-y-6">
+          {ccpoAlerts.length > 0 && (
+            <div className="bg-rose-50/80 border border-rose-200 rounded-2xl p-4 space-y-2.5 shadow-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-rose-800 flex items-center gap-2">
+                  <span>📡</span> CCPO Inter-Agency Alerts ({ccpoAlerts.length})
+                </div>
+              </div>
+              {ccpoAlerts.slice(0, 3).map((a) => {
+                const acked = (a.acknowledgedBy || []).some(
+                  (x) =>
+                    String(x.barangay || "").toLowerCase() ===
+                    String(assignedBarangay || "").toLowerCase()
+                );
+                return (
+                  <div
+                    key={a.id}
+                    className="bg-white rounded-xl border border-rose-200/80 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-extrabold text-[#0B2240]">{a.title}</div>
+                      <div className="text-slate-600 mt-0.5">{a.body}</div>
+                      <div className="text-[11px] text-slate-400 mt-1">
+                        From {a.sourceStation || "CCPO Command"}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy || acked}
+                      onClick={() =>
+                        runAction(
+                          () =>
+                            acknowledgeInterAgencyAlert(
+                              a.id,
+                              a.acknowledgedBy,
+                              assignedBarangay || "Barangay Desk",
+                              actor
+                            ),
+                          "Acknowledged CCPO inter-agency alert."
+                        )
+                      }
+                      className={`px-3.5 py-2 rounded-xl text-xs font-bold shrink-0 cursor-pointer ${
+                        acked
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default"
+                          : "bg-rose-600 hover:bg-rose-700 text-white"
+                      }`}
+                    >
+                      {acked ? "✓ Acknowledged" : "✓ Acknowledge"}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           <div
             className={`grid grid-cols-1 sm:grid-cols-2 ${
               isAdminPortal ? "lg:grid-cols-5" : "lg:grid-cols-4"
@@ -1062,7 +1140,13 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                 </button>
               ))}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href="/report-missing"
+                className="px-3.5 py-2 rounded-xl bg-[#1967D2] hover:bg-[#1454B0] text-xs font-bold text-white shadow-xs transition-colors"
+              >
+                + Report Missing
+              </Link>
               <button
                 type="button"
                 onClick={() => setActiveView("reports")}
@@ -1330,7 +1414,8 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                     {(() => {
                       const st = reportActionState(selectedReport);
                       const rawReport = allReports.find((x) => x.id === selectedReport.docId);
-                      const scan = aiScanLock(rawReport, allReports);
+                      const hasScanned = Boolean(rawReport?.aiScan?.scannedAt);
+                      const canScan = !st.closed;
                       const reportMatches = barangayMatches.filter(
                         ({ match }) =>
                           match.missingReportId === selectedReport.docId ||
@@ -1403,12 +1488,16 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                             </button>
                             <button
                               type="button"
-                              disabled={busy || !live || !scan.canScan}
+                              disabled={busy || !live || !canScan}
                               onClick={() => handleRunAiScanForReport(selectedReport.docId)}
-                              title={scan.reason || "Compare this report against all reports with DeepFace (80/20)"}
+                              title={
+                                canScan
+                                  ? "Compare this report against all open reports with DeepFace (80/20)"
+                                  : "AI scan closes once the person is declared found / resolved"
+                              }
                               className={`bg-blue-50 hover:bg-blue-100 text-[#1967D2] border border-blue-200 font-bold text-xs py-2.5 px-3 rounded-xl transition-colors cursor-pointer ${GREYED}`}
                             >
-                              {scan.canScan ? (scan.scanned ? "✨ Re-run AI Scan" : "✨ Run AI Scan") : "✓ AI Scanned"}
+                              {canScan ? "✨ Run AI Scan" : "Case Closed"}
                             </button>
                           </div>
                           {!st.verified && !st.flagged && !st.closed && (
@@ -1422,17 +1511,25 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                               <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
                                 AI match results
                               </span>
-                              {scan.reason && (
-                                <span className="text-[11px] text-slate-400">{scan.reason}</span>
-                              )}
+                              <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                                <span className="px-1.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200">
+                                  &lt;70% Low
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                                  70–84% Possible
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  85%+ High
+                                </span>
+                              </div>
                             </div>
                             {reportMatches.length === 0 ? (
                               <p className="text-xs text-slate-500">
                                 {busy
                                   ? "Scanning…"
-                                  : scan.scanned
-                                  ? "No likely match found (no candidate scored 60% or higher)."
-                                  : "Not scanned yet. Press Run AI Scan to compare this report with DeepFace."}
+                                  : hasScanned
+                                  ? "No likely match saved (candidates below 70% are not saved). AI Review remains active until declared found."
+                                  : "Not scanned yet. Press Run AI Scan to compare this report with DeepFace (80/20)."}
                               </p>
                             ) : (
                               reportMatches.map((item) => {
@@ -1476,63 +1573,6 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                               })
                             )}
                           </div>
-
-                          {isAdminPortal && isBarangayAdmin && (
-                            <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3 space-y-2.5">
-                              <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-800">
-                                Admin controls
-                              </div>
-                              <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2 items-end">
-                                <label className="text-xs">
-                                  <span className="block font-bold text-slate-700 mb-1">Report status</span>
-                                  <select
-                                    value={adminStatus.status || selectedReport.rawStatus || "submitted"}
-                                    onChange={(e) => setAdminStatus((s) => ({ ...s, status: e.target.value }))}
-                                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-base sm:text-xs"
-                                  >
-                                    {STATUS_OPTIONS.map((o) => (
-                                      <option key={o.value} value={o.value}>
-                                        {o.label}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </label>
-                                <label className="flex items-center gap-2 text-xs font-bold text-slate-700 py-2">
-                                  <input
-                                    type="checkbox"
-                                    checked={adminStatus.flagged}
-                                    onChange={(e) => setAdminStatus((s) => ({ ...s, flagged: e.target.checked }))}
-                                    className="h-4 w-4"
-                                  />
-                                  Flagged
-                                </label>
-                              </div>
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    handleSetStatus(
-                                      selectedReport,
-                                      adminStatus.status || selectedReport.rawStatus || "submitted",
-                                      adminStatus.flagged
-                                    )
-                                  }
-                                  className={`py-2 rounded-xl bg-[#1967D2] hover:bg-[#1454B0] text-white font-bold text-xs cursor-pointer ${GREYED}`}
-                                >
-                                  Update status
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => handleDeleteReport(selectedReport)}
-                                  className={`py-2 rounded-xl bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 font-bold text-xs cursor-pointer ${GREYED}`}
-                                >
-                                  🗑 Delete report
-                                </button>
-                              </div>
-                            </div>
-                          )}
                         </>
                       );
                     })()}
