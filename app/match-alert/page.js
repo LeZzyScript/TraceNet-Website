@@ -110,7 +110,9 @@ function MatchAlertInner() {
     matchTier === "high"
       ? "High Confidence (≥85%)"
       : matchTier === "needs_review"
-        ? "Needs Review (70–84%)"
+        ? liveBundle?.match?.matchMode === "reporter_linked"
+          ? "Needs Review · Linked by reporter, face not verified"
+          : "Needs Review"
         : "Hidden (<70%)";
 
   const matchedAttributes = liveBundle?.match?.matchedAttributes?.length

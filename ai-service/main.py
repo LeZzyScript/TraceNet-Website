@@ -218,6 +218,13 @@ def parse_date_only(val: Optional[str]) -> Optional[date]:
             return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
         except ValueError:
             return None
+    # Mobile app format: MM/DD/YYYY
+    m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})$", s)
+    if m:
+        try:
+            return date(int(m.group(3)), int(m.group(1)), int(m.group(2)))
+        except ValueError:
+            return None
     try:
         return datetime.fromisoformat(s.replace("Z", "+00:00")).date()
     except Exception:

@@ -4,6 +4,8 @@ import {
   computeWeightedMatch,
   rankCandidatesForReport,
   passesReviewCutoff,
+  eligibleCandidates,
+  isReporterLinked,
   FACE_MODELS,
   FACE_WEIGHT,
   PHYSICAL_WEIGHT,
@@ -67,17 +69,9 @@ export async function POST(request) {
         typeof body.minConfidence === "number" ? body.minConfidence : TIER_REVIEW_MIN
       );
 
-      if (AI_SERVICE_URL && body.targetReport.photoUrl) {
+      if (AI_SERVICE_URL) {
         const targetType = body.targetReport.type === "sighting" ? "sighting" : "missing";
-        const oppositeType = targetType === "missing" ? "sighting" : "missing";
-        const eligible = body.candidateReports.filter(
-          (r) =>
-            r.id !== body.targetReport.id &&
-            r.type === oppositeType &&
-            r.status !== "resolved" &&
-            r.status !== "dismissed" &&
-            Boolean(r.photoUrl)
-        );
+        const eligible = eligibleCandidates(body.targetReport, body.candidateReports);
 
         let serviceReachable = true;
         const matches = [];
@@ -94,6 +88,19 @@ export async function POST(request) {
           }
           if (!result) {
             result = computeWeightedMatch(missing, sighting);
+          } else if (
+            result.rejected &&
+            result.rejectedStage === "face_gate" &&
+            isReporterLinked(missing, sighting)
+          ) {
+            // Service could not verify the faces of a pair the reporter linked in the
+            // mobile app: keep it for human review instead of dropping it.
+            result = computeWeightedMatch(missing, sighting, {
+              verified: false,
+              distance: typeof result.faceDistance === "number" ? result.faceDistance : null,
+              threshold: result.faceThreshold,
+              reason: result.rejectedReasons?.[0],
+            });
           }
 
           if (passesReviewCutoff(result, minConfidence)) {

@@ -240,6 +240,46 @@ assert.equal(finalizeMatchTier(60, "verified", true, false).tier, "hidden");
 assert.equal(finalizeMatchTier(58, "borderline", false, true).tier, "hidden");
 assert.ok(passesReviewCutoff({ overallConfidence: 60, matchTier: "needs_review", visible: true }, 70));
 
+// 8. Mobile app data: reporter-linked sightings and MM/DD/YYYY dates
+assert.equal(
+  checkHardFilters({ eventDate: "11/30/2026" }, { eventDate: "2026-11-29" }).passed,
+  false,
+  "Mobile MM/DD/YYYY date must not shift a day (found 11/29 is before missing 11/30)"
+);
+assert.equal(checkHardFilters({ eventDate: "11/30/2026" }, { eventDate: "11/30/2026" }).daysApart, 0);
+
+const mobileMissing = {
+  id: "EgdnWK", type: "missing", name: "Juan Dela Cruz", firstName: "Juan", lastName: "Dela Cruz",
+  sex: "Male", age: 22, barangay: "Talamban", eventDate: "11/30/2026",
+  latitude: 10.367, longitude: 123.913, photoUrl: "https://example.com/m.jpg", status: "forwarded",
+};
+const mobileSighting = {
+  id: "1vWoEW", type: "sighting", missingReportId: "EgdnWK", name: "Juan Dela Cruz",
+  barangay: "Talamban", eventDate: "11/30/2026", latitude: 10.368, longitude: 123.914,
+  photoUrl: "https://example.com/s.jpg", status: "forwarded",
+};
+const linkedResult = computeWeightedMatch(mobileMissing, mobileSighting);
+assert.equal(linkedResult.rejected, false, "Reporter-linked pair must not be dropped without DeepFace");
+assert.equal(linkedResult.matchMode, "reporter_linked");
+assert.equal(linkedResult.matchTier, "needs_review");
+assert.equal(linkedResult.faceVerified, false);
+assert.equal(linkedResult.facialScore, 0, "No fabricated face score");
+assert.ok(linkedResult.overallConfidence > 0 && linkedResult.overallConfidence <= 84);
+assert.ok(linkedResult.flags[0].includes("Reporter linked"));
+
+const fromMissing = rankCandidatesForReport(mobileMissing, [mobileSighting, { ...mobileSighting, id: "other", missingReportId: "zzz" }]);
+assert.deepEqual(fromMissing.map((m) => m.sightingReportId), ["1vWoEW"], "Scan from the missing case finds its linked sighting");
+const fromSighting = rankCandidatesForReport({ ...mobileSighting, photoUrl: null, photoUrls: [] }, [mobileMissing]);
+assert.equal(fromSighting.length, 1, "Linked sighting without a photo is still scanned");
+
+const linkedVerified = computeWeightedMatch(
+  { ...mobileMissing, faceData: face(arcA, fnA) },
+  { ...mobileSighting, faceData: face(arcA, fnA) }
+);
+assert.equal(linkedVerified.faceStatus, "verified", "DeepFace-verified linked pair scores normally");
+assert.equal(linkedVerified.nameCheckStatus, "linked", "Copied name gives no bonus");
+assert.ok(linkedVerified.matchedAttributes.some((a) => a.includes("Linked to this case")));
+
 const nearby = filterNearbyCases(10.308, 123.875, [baseMissing, baseSighting], 2);
 assert.equal(nearby.length, 2);
 const hotspots = computeHotspots([baseMissing, baseSighting]);

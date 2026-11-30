@@ -282,7 +282,7 @@ export default function BarangayWorkspace({ mode = "worker" }) {
     return matches
       .filter(
         (m) =>
-          (m.status === "confirmed" || (m.confidence || 0) >= 70) &&
+          (m.status === "confirmed" || m.matchTier !== "hidden" || (m.confidence || 0) >= 70) &&
           (scopedReportIds.has(m.missingReportId) ||
             scopedReportIds.has(m.sightingReportId))
       )

@@ -51,7 +51,7 @@ function CCPOAlertsInner() {
   const enriched = useMemo(() => {
     if (!live) return [];
     return matches
-      .filter((m) => m.status === "confirmed" || (m.confidence || 0) >= 70)
+      .filter((m) => m.status === "confirmed" || m.matchTier !== "hidden" || (m.confidence || 0) >= 70)
       .map((m) => ({
         match: m,
         missing: allReports.find((r) => r.id === m.missingReportId) || null,
