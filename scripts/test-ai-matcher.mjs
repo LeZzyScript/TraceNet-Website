@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import {
+  checkHardFilters,
+  evaluateFaceGate,
+  evaluateNameCheck,
+  classifyMatchTier,
   computeWeightedMatch,
-  computeTextSimilarity,
+  computePhysicalAttributesScore,
+  computeContextScore,
   cosineSimilarityPct,
   extractCanonicalTokens,
   rankCandidatesForReport,
@@ -9,100 +14,160 @@ import {
   FISWG_TIERS,
   FISWG_FEATURES,
 } from "../lib/aiMatcher.js";
+import { filterNearbyCases, computeHotspots } from "../lib/geo.js";
 
-console.log("Running Phase 2 (80/20 AI Matcher & FISWG Rubric) unit tests...");
+console.log("Running 5-Stage Gated AI Matcher (Filter -> Face Gate -> 65/20/15 -> Name Check -> Tiers) tests...");
 
-// 1. Verify 80/20 weighted formula on Manuscript Maria Santos pair
-const mariaMissing = {
+const baseMissing = {
   id: "2038",
   type: "missing",
-  name: "Maria Santos",
+  name: "Juanito Santos",
+  firstName: "Juanito",
+  lastName: "Santos",
   age: 34,
-  sex: "Female",
+  sex: "Male",
+  height: 168,
+  bodyBuild: "Slim",
+  hair: "Short black wavy hair",
+  distinguishingMarks: "Mole on left cheek, scar on right arm",
+  eventDate: "2026-06-25",
   location: "Brgy. Labangon, Cebu City",
+  barangay: "Labangon",
   description: "White blouse, blue jeans, wearing eyeglasses",
+  photoUrl: "https://example.com/missing-juanito.jpg",
 };
-const maboloSighting = {
+
+const baseSighting = {
   id: "s-101",
   type: "sighting",
-  name: "Unidentified F.",
-  age: 34,
-  sex: "Female",
-  location: "Brgy. Mabolo, Cebu City",
-  description: "Disoriented, wearing white blouse, blue jeans, eyeglasses",
+  name: "Unidentified M.",
+  age: 35,
+  sex: "Male",
+  height: 167,
+  bodyBuild: "Slim",
+  hair: "Short black hair",
+  distinguishingMarks: "Small mole on cheek, scar on arm",
+  eventDate: "2026-06-27",
+  location: "Brgy. Tisa, Cebu City",
+  barangay: "Tisa",
+  description: "Wearing puti sinina, maong karsones, antipara",
+  photoUrl: "https://example.com/found-101.jpg",
 };
 
-const demoMatch = computeWeightedMatch(mariaMissing, maboloSighting);
-assert.equal(demoMatch.facialScore, 88.5, "Facial score should be 88.5%");
-assert.equal(demoMatch.textScore, 85.2, "Text score should be 85.2%");
+// 1. Stage 1: Hard Filters
 assert.equal(
-  demoMatch.overallConfidence,
-  Math.round((0.8 * 88.5 + 0.2 * 85.2) * 10) / 10,
-  "Overall confidence must equal 0.80 * facial + 0.20 * text"
+  checkHardFilters({ ...baseMissing, sex: "Male" }, { ...baseSighting, sex: "Female" }).passed,
+  false,
+  "Different genders must be hard-rejected"
 );
-assert.equal(demoMatch.fiswgRecommendedTier, 4, "87.8% should recommend FISWG Tier 4");
+assert.equal(
+  checkHardFilters({ ...baseMissing, age: 60 }, { ...baseSighting, age: 12 }).passed,
+  false,
+  "Age gap > ±8 years must be hard-rejected"
+);
+assert.equal(
+  checkHardFilters({ ...baseMissing, eventDate: "2026-06-25" }, { ...baseSighting, eventDate: "2026-06-20" }).passed,
+  false,
+  "Found date before missing date must be hard-rejected"
+);
+assert.equal(checkHardFilters(baseMissing, baseSighting).passed, true, "Compatible metadata passes Stage 1");
 
-// 2. Multilingual Cebuano/Tagalog/English token normalization
+// 2. Stage 2: Face Gate (DeepFace verified cutoff — NO fabricated 80% scores)
+const unverifiedPair = computeWeightedMatch(baseMissing, baseSighting);
+assert.equal(unverifiedPair.rejected, true, "Unverified different photo URLs must NOT produce a fabricated match");
+assert.equal(unverifiedPair.rejectedStage, "face_gate");
+assert.equal(unverifiedPair.overallConfidence, 0);
+
+const failedDeepFace = computeWeightedMatch(baseMissing, baseSighting, {
+  verified: false,
+  distance: 0.74,
+  threshold: 0.68,
+  model: "ArcFace",
+});
+assert.equal(failedDeepFace.rejected, true, "Distance > ArcFace 0.68 threshold must fail Face Gate");
+assert.equal(failedDeepFace.rejectedStage, "face_gate");
+
+const verifiedDeepFace = computeWeightedMatch(baseMissing, baseSighting, {
+  verified: true,
+  distance: 0.25,
+  threshold: 0.68,
+  model: "ArcFace",
+});
+assert.equal(verifiedDeepFace.rejected, false, "Verified DeepFace pair passes Face Gate");
+assert.ok(verifiedDeepFace.overallConfidence >= 85, `Expected High tier (>=85%), got ${verifiedDeepFace.overallConfidence}`);
+assert.equal(verifiedDeepFace.matchTier, "high");
+
+// 3. Stage 3: Weighted Score (65% Face + 20% Physical + 15% Context) & zero-overlap gives 0
+const physUnrelated = computePhysicalAttributesScore(
+  { bodyBuild: "Slim", hair: "Long blonde", description: "Red dress" },
+  { bodyBuild: "Heavy", hair: "Bald", description: "Black jacket" }
+);
+assert.equal(physUnrelated.physicalScore, 0, "Completely unrelated physical attributes must score 0");
+
+const ctxSameArea = computeContextScore(baseMissing, baseSighting);
+assert.ok(ctxSameArea.contextScore >= 85, `Nearby & 2 days apart should score high context, got ${ctxSameArea.contextScore}`);
+
+// 4. Stage 4: Name Check (Adjustment, NOT a weight)
+const nickMatch = evaluateNameCheck(
+  { name: "Juanito Santos" },
+  { name: "Jun Santos" }
+);
+assert.equal(nickMatch.status, "similar", "Nickname 'Jun' vs 'Juanito' should get +10% bonus");
+assert.equal(nickMatch.bonus, 10);
+
+const nameConflict = evaluateNameCheck(
+  { name: "Juanito Santos" },
+  { name: "Pedro Reyes" }
+);
+assert.equal(nameConflict.status, "conflict");
+assert.equal(nameConflict.multiplier, 0.6);
+assert.equal(nameConflict.nameConflict, true);
+assert.equal(nameConflict.flag, "Name conflict – check");
+
+const conflictScored = computeWeightedMatch(
+  baseMissing,
+  { ...baseSighting, name: "Pedro Reyes" },
+  { verified: true, distance: 0.25, threshold: 0.68, model: "ArcFace" }
+);
+assert.equal(conflictScored.nameConflict, true);
+assert.ok(conflictScored.flags.includes("Name conflict – check"));
+assert.ok(
+  conflictScored.overallConfidence < verifiedDeepFace.overallConfidence * 0.65,
+  "Name conflict must multiply base score by 0.6"
+);
+
+// 5. Stage 5: Tiers (>=85 High, 70-84 Needs review, <70 Hidden)
+assert.equal(classifyMatchTier(85).tier, "high");
+assert.equal(classifyMatchTier(84.9).tier, "needs_review");
+assert.equal(classifyMatchTier(70).tier, "needs_review");
+assert.equal(classifyMatchTier(69.9).tier, "hidden");
+assert.equal(classifyMatchTier(69.9).visible, false);
+
+// 6. Multilingual token normalization + 512-d cosine + FISWG + Geo
 const tokensA = extractCanonicalTokens("Wearing puti sinina, asul maong karsones, antipara");
-const tokensB = extractCanonicalTokens("White blouse, blue jeans, eyeglasses");
 for (const expected of ["white", "blouse", "blue", "jeans", "eyeglasses"]) {
   assert.ok(tokensA.has(expected), `Cebuano/Tagalog token should map to ${expected}`);
-  assert.ok(tokensB.has(expected), `English token should include ${expected}`);
 }
-
-// 3. Text similarity with Cebuano description vs English description
-const cebuanoSighting = {
-  id: "s-102",
-  type: "sighting",
-  name: "Babaye nakit-an",
-  age: 35,
-  sex: "Female",
-  location: "Brgy. Tisa, Cebu City",
-  description: "Nagsuot ug puti nga sinina, maong karsones, ug antipara, naglibog",
-};
-const textRes = computeTextSimilarity(mariaMissing, cebuanoSighting);
-assert.ok(textRes.textScore >= 80, `Expected high multilingual text similarity, got ${textRes.textScore}`);
-assert.ok(textRes.sharedKeywords.includes("white"));
-assert.ok(textRes.sharedKeywords.includes("jeans"));
-assert.ok(textRes.sharedKeywords.includes("eyeglasses"));
-
-// 4. 512-d Cosine similarity check
-const vec1 = Array.from({ length: 512 }, (_, i) => Math.sin(i));
-const vec2 = Array.from({ length: 512 }, (_, i) => Math.sin(i));
-assert.equal(cosineSimilarityPct(vec1, vec2), 100, "Identical 512-d vectors should be 100%");
-
-// 5. FISWG 5-tier scale & 6 anatomical features
-assert.equal(FISWG_TIERS.length, 5, "Must have 5 FISWG tiers");
-assert.equal(FISWG_FEATURES.length, 6, "Must have 6 FISWG anatomical feature groups");
+const vec = Array.from({ length: 512 }, (_, i) => Math.sin(i));
+assert.equal(cosineSimilarityPct(vec, vec), 100);
+assert.equal(FISWG_TIERS.length, 5);
+assert.equal(FISWG_FEATURES.length, 6);
 assert.equal(recommendFiswgTier(93).tier, 5);
-assert.equal(recommendFiswgTier(82).tier, 4);
-assert.equal(recommendFiswgTier(68).tier, 3);
-assert.equal(recommendFiswgTier(45).tier, 2);
-assert.equal(recommendFiswgTier(20).tier, 1);
 
-// 6. Candidate ranking
-const ranked = rankCandidatesForReport(mariaMissing, [
-  maboloSighting,
-  cebuanoSighting,
-  {
-    id: "s-male",
-    type: "sighting",
-    name: "Male person",
-    age: 65,
-    sex: "Male",
-    location: "Brgy. Talamban",
-    description: "Red jacket",
-  },
-]);
-assert.equal(ranked.length, 2, "Incompatible male candidate should be filtered out (<55%)");
+const ranked = rankCandidatesForReport(
+  { ...baseMissing, faceEmbedding: vec },
+  [
+    { ...baseSighting, faceEmbedding: vec },
+    { ...baseSighting, id: "wrong-gender", sex: "Female", faceEmbedding: vec },
+    { ...baseSighting, id: "wrong-age", age: 70, faceEmbedding: vec },
+  ]
+);
+assert.equal(ranked.length, 1, "Only hard-filter + face-gate passing candidate should rank");
 assert.equal(ranked[0].sightingReportId, "s-101");
 
-// 7. Phase 3 Geo & Hotspot checks
-import { filterNearbyCases, computeHotspots } from "../lib/geo.js";
-const nearby = filterNearbyCases(10.308, 123.875, [mariaMissing, maboloSighting, cebuanoSighting], 2);
-assert.equal(nearby.length, 2, "Only Labangon (0km) and Tisa (0.9km) are within 2km of Labangon");
-const hotspots = computeHotspots([mariaMissing, maboloSighting, cebuanoSighting]);
-assert.equal(hotspots.length, 3, "Three distinct barangays should produce 3 hotspot entries");
+const nearby = filterNearbyCases(10.308, 123.875, [baseMissing, baseSighting], 2);
+assert.equal(nearby.length, 2);
+const hotspots = computeHotspots([baseMissing, baseSighting]);
+assert.equal(hotspots.length, 2);
 
-console.log("✓ All Phase 2 & Phase 3 unit tests passed!");
-
+console.log("✓ All 5-Stage Gated AI Matcher & Geo tests passed!");

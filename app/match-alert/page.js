@@ -76,19 +76,38 @@ function MatchAlertInner() {
 
   const isTextOnly =
     liveBundle?.match?.matchMode === "text_only_unverified" ||
-    computed.matchMode === "text_only_unverified" ||
     !missingReport?.photoUrl ||
     !sightingReport?.photoUrl;
   const facialScore = isTextOnly
     ? 0
-    : liveBundle?.match?.facialScore ?? computed.facialScore;
-  const textScore = liveBundle?.match?.textScore ?? computed.textScore;
-  const weightedOverall = isTextOnly
-    ? computed.overallConfidence
-    : Math.round((0.8 * facialScore + 0.2 * textScore) * 10) / 10;
-  const displayOverall = liveBundle?.match?.confidence
-    ? Number(liveBundle.match.confidence).toFixed(1)
-    : weightedOverall.toFixed(1);
+    : liveBundle?.match?.facialScore ?? computed.facialScore ?? 0;
+  const physicalScore =
+    liveBundle?.match?.physicalScore ?? computed.physicalScore ?? liveBundle?.match?.textScore ?? 0;
+  const contextScore = liveBundle?.match?.contextScore ?? computed.contextScore ?? 0;
+  const nameConflict =
+    liveBundle?.match?.nameConflict === true || computed.nameConflict === true;
+  const nameCheckStatus =
+    liveBundle?.match?.nameCheckStatus && liveBundle.match.nameCheckStatus !== "unknown"
+      ? liveBundle.match.nameCheckStatus
+      : computed.nameCheckStatus;
+  const matchFlags =
+    liveBundle?.match?.flags?.length
+      ? liveBundle.match.flags
+      : computed.flags || [];
+  const weightedOverall =
+    liveBundle?.match?.confidence != null
+      ? Number(liveBundle.match.confidence)
+      : computed.overallConfidence;
+  const displayOverall = weightedOverall.toFixed(1);
+  const matchTier =
+    liveBundle?.match?.matchTier ||
+    (weightedOverall >= 85 ? "high" : weightedOverall >= 70 ? "needs_review" : "hidden");
+  const matchTierLabel =
+    matchTier === "high"
+      ? "High Confidence (≥85%)"
+      : matchTier === "needs_review"
+        ? "Needs Review (70–84%)"
+        : "Hidden (<70%)";
 
   const matchedAttributes = liveBundle?.match?.matchedAttributes?.length
     ? liveBundle.match.matchedAttributes
@@ -329,17 +348,48 @@ function MatchAlertInner() {
 
             <div className="bg-slate-50 border border-line rounded-lg p-4 mb-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-extrabold uppercase tracking-wider text-ink-500">
-                  80/20 AI Similarity Breakdown
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-ink-500">
+                    Gated AI Similarity Breakdown (65 / 20 / 15)
+                  </span>
+                  <span
+                    className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${
+                      matchTier === "high"
+                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                        : matchTier === "needs_review"
+                          ? "bg-amber-50 text-amber-800 border-amber-200"
+                          : "bg-slate-100 text-slate-600 border-slate-200"
+                    }`}
+                  >
+                    {matchTierLabel}
+                  </span>
+                </div>
                 <span className="text-lg font-extrabold font-head text-brand-600">
                   {displayOverall}%
                 </span>
               </div>
 
+              {nameConflict && (
+                <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-800">
+                  ⚠ Name conflict – check: Both reports list clearly different names (score adjusted ×0.60 for verification).
+                </div>
+              )}
+
+              {!nameConflict && nameCheckStatus === "similar" && (
+                <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-800">
+                  ✓ Name check bonus applied (+10%): Names match or share a compatible nickname.
+                </div>
+              )}
+
+              {matchFlags.filter((f) => f !== "Name conflict – check").length > 0 && (
+                <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+                  {matchFlags.filter((f) => f !== "Name conflict – check").join(" · ")}
+                </div>
+              )}
+
               <div>
                 <div className="flex justify-between items-center text-xs font-bold mb-1">
-                  <span className="text-navy-900">Facial Similarity (80% weight)</span>
+                  <span className="text-navy-900">Facial Similarity — DeepFace Gate (65% weight)</span>
                   <span className="text-[#0E8FA3] font-mono">{facialScore.toFixed(1)}%</span>
                 </div>
                 <div className="h-2.5 rounded-full bg-slate-200 overflow-hidden">
@@ -352,13 +402,26 @@ function MatchAlertInner() {
 
               <div>
                 <div className="flex justify-between items-center text-xs font-bold mb-1">
-                  <span className="text-navy-900">Description Similarity (20% weight)</span>
-                  <span className="text-brand-600 font-mono">{textScore.toFixed(1)}%</span>
+                  <span className="text-navy-900">Physical Attributes — Build, Hair, Marks (20% weight)</span>
+                  <span className="text-brand-600 font-mono">{physicalScore.toFixed(1)}%</span>
                 </div>
                 <div className="h-2.5 rounded-full bg-slate-200 overflow-hidden">
                   <div
                     className="h-full bg-brand-600 rounded-full transition-all"
-                    style={{ width: `${Math.min(100, textScore)}%` }}
+                    style={{ width: `${Math.min(100, physicalScore)}%` }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex justify-between items-center text-xs font-bold mb-1">
+                  <span className="text-navy-900">Context — Distance &amp; Days Apart (15% weight)</span>
+                  <span className="text-indigo-600 font-mono">{contextScore.toFixed(1)}%</span>
+                </div>
+                <div className="h-2.5 rounded-full bg-slate-200 overflow-hidden">
+                  <div
+                    className="h-full bg-indigo-500 rounded-full transition-all"
+                    style={{ width: `${Math.min(100, contextScore)}%` }}
                   />
                 </div>
               </div>

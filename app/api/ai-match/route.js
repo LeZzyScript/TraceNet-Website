@@ -1,18 +1,25 @@
 import { NextResponse } from "next/server";
 import {
+  checkHardFilters,
   computeWeightedMatch,
   rankCandidatesForReport,
+  FACE_WEIGHT,
+  PHYSICAL_WEIGHT,
+  CONTEXT_WEIGHT,
+  TIER_HIGH_MIN,
+  TIER_REVIEW_MIN,
   FISWG_TIERS,
   FISWG_FEATURES,
 } from "@/lib/aiMatcher";
 
-const AI_SERVICE_URL = process.env.NEXT_PUBLIC_AI_SERVICE_URL || "http://localhost:8000";
+const AI_SERVICE_URL = (process.env.NEXT_PUBLIC_AI_SERVICE_URL || "").trim();
 
 async function tryFastApiMatch(missingReport, sightingReport) {
+  if (!AI_SERVICE_URL) return null;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2500);
+  const timer = setTimeout(() => controller.abort(), 4000);
   try {
-    const res = await fetch(`${AI_SERVICE_URL}/match`, {
+    const res = await fetch(`${AI_SERVICE_URL.replace(/\/$/, "")}/match`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ missingReport, sightingReport }),
@@ -30,8 +37,14 @@ async function tryFastApiMatch(missingReport, sightingReport) {
 export async function GET() {
   return NextResponse.json({
     status: "ok",
-    formula: "Overall = 0.80 * FacialScore + 0.20 * TextScore",
-    weights: { facial: 0.8, text: 0.2 },
+    pipeline: "Hard Filters -> DeepFace Face Gate -> 65/20/15 Score -> Name Check -> Tiers",
+    formula: "0.65 * Face + 0.20 * Physical + 0.15 * Context (then Name Check adjustment)",
+    weights: { face: FACE_WEIGHT, physical: PHYSICAL_WEIGHT, context: CONTEXT_WEIGHT },
+    tiers: {
+      high: `>= ${TIER_HIGH_MIN}%`,
+      needs_review: `${TIER_REVIEW_MIN}% - ${TIER_HIGH_MIN - 1}%`,
+      hidden: `< ${TIER_REVIEW_MIN}%`,
+    },
     fiswgTiers: FISWG_TIERS,
     fiswgFeatures: FISWG_FEATURES,
   });
@@ -42,7 +55,62 @@ export async function POST(request) {
     const body = await request.json();
 
     if (body.targetReport && Array.isArray(body.candidateReports)) {
-      const minConfidence = typeof body.minConfidence === "number" ? body.minConfidence : 55;
+      const minConfidence = Math.max(
+        TIER_REVIEW_MIN,
+        typeof body.minConfidence === "number" ? body.minConfidence : TIER_REVIEW_MIN
+      );
+
+      if (AI_SERVICE_URL && body.targetReport.photoUrl) {
+        const targetType = body.targetReport.type === "sighting" ? "sighting" : "missing";
+        const oppositeType = targetType === "missing" ? "sighting" : "missing";
+        const eligible = body.candidateReports.filter(
+          (r) =>
+            r.id !== body.targetReport.id &&
+            r.type === oppositeType &&
+            r.status !== "resolved" &&
+            r.status !== "dismissed" &&
+            Boolean(r.photoUrl)
+        );
+
+        let serviceReachable = true;
+        const matches = [];
+        for (const candidate of eligible) {
+          const missing = targetType === "missing" ? body.targetReport : candidate;
+          const sighting = targetType === "sighting" ? body.targetReport : candidate;
+
+          if (!checkHardFilters(missing, sighting).passed) continue;
+
+          let result = null;
+          if (serviceReachable) {
+            result = await tryFastApiMatch(missing, sighting);
+            if (!result) serviceReachable = false;
+          }
+          if (!result) {
+            result = computeWeightedMatch(missing, sighting);
+          }
+
+          if (
+            !result.rejected &&
+            result.faceVerified &&
+            result.visible &&
+            result.overallConfidence >= minConfidence
+          ) {
+            matches.push({
+              ...result,
+              missingReport: missing,
+              sightingReport: sighting,
+            });
+          }
+        }
+
+        matches.sort((a, b) => b.overallConfidence - a.overallConfidence);
+        return NextResponse.json({
+          success: true,
+          count: matches.length,
+          matches,
+        });
+      }
+
       const matches = rankCandidatesForReport(
         body.targetReport,
         body.candidateReports,
@@ -76,7 +144,7 @@ export async function POST(request) {
       success: true,
       result: {
         ...fallbackResult,
-        engine: "nextjs-80-20-engine",
+        engine: "nextjs-gated-65-20-15-engine",
       },
     });
   } catch (err) {
@@ -86,4 +154,3 @@ export async function POST(request) {
     );
   }
 }
-

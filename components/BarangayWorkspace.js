@@ -190,8 +190,9 @@ export default function BarangayWorkspace({ mode = "worker" }) {
     return matches
       .filter(
         (m) =>
-          scopedReportIds.has(m.missingReportId) ||
-          scopedReportIds.has(m.sightingReportId)
+          (m.status === "confirmed" || (m.confidence || 0) >= 70) &&
+          (scopedReportIds.has(m.missingReportId) ||
+            scopedReportIds.has(m.sightingReportId))
       )
       .map((m) => {
         const missingReport = allReports.find((r) => r.id === m.missingReportId) || null;
@@ -336,11 +337,11 @@ export default function BarangayWorkspace({ mode = "worker" }) {
     if (!target || !live) return;
     setBusy(true);
     try {
-      const created = await runAiScanAndPersistMatches(target, allReports, matches, 55);
+      const created = await runAiScanAndPersistMatches(target, allReports, matches, 70);
       showNotification(
         created.length
-          ? `80/20 AI Scan found ${created.length} candidate match(es)!`
-          : "AI Scan complete — no opposite-type reports above threshold yet."
+          ? `Gated AI Scan found ${created.length} verified candidate match(es) (≥70%)!`
+          : "AI Scan complete — no verified matches ≥70% found."
       );
       if (created.length > 0) {
         setSelectedAlertId(created[0].id);
@@ -360,7 +361,7 @@ export default function BarangayWorkspace({ mode = "worker" }) {
       let totalCreated = 0;
       const existing = [...matches];
       for (const target of scopedReports.filter((r) => r.type === "missing")) {
-        const created = await runAiScanAndPersistMatches(target, allReports, existing, 55);
+        const created = await runAiScanAndPersistMatches(target, allReports, existing, 70);
         totalCreated += created.length;
         for (const c of created) {
           existing.push({
@@ -371,8 +372,8 @@ export default function BarangayWorkspace({ mode = "worker" }) {
       }
       showNotification(
         totalCreated > 0
-          ? `80/20 AI Scan found ${totalCreated} new candidate match(es).`
-          : "AI Scan complete — no new matches above threshold."
+          ? `Gated AI Scan found ${totalCreated} new verified candidate match(es) (≥70%).`
+          : "AI Scan complete — no new verified matches ≥70%."
       );
     } catch {
       showNotification("AI Scan failed. Please try again.");
@@ -1222,12 +1223,28 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                       <div className="flex items-center gap-3">
                         <span className="w-3 h-3 rounded-full bg-emerald-600 animate-pulse" />
                         <div>
-                          <div className="text-emerald-900 font-extrabold text-xs sm:text-sm">
-                            AI Facial &amp; Description Match (80/20 Weighted)
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-emerald-900 font-extrabold text-xs sm:text-sm">
+                              Gated AI Match (65% Face / 20% Physical / 15% Context)
+                            </span>
+                            <span
+                              className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${
+                                selectedAlertItem.match.confidence >= 85
+                                  ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+                                  : "bg-amber-100 text-amber-800 border-amber-300"
+                              }`}
+                            >
+                              {selectedAlertItem.match.confidence >= 85 ? "High" : "Needs review"}
+                            </span>
+                            {selectedAlertItem.match.nameConflict && (
+                              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-red-100 text-red-800 border border-red-300">
+                                ⚠ Name conflict – check
+                              </span>
+                            )}
                           </div>
-                          <div className="text-[11px] text-emerald-700">
-                            0.80 × {selectedAlertItem.match.facialScore ?? 0}% (Facial) + 0.20 ×{" "}
-                            {selectedAlertItem.match.textScore ?? 0}% (NLP)
+                          <div className="text-[11px] text-emerald-700 mt-0.5">
+                            {selectedAlertItem.match.formula ||
+                              `0.65 × ${selectedAlertItem.match.facialScore ?? 0}% (Face) + 0.20 × ${selectedAlertItem.match.physicalScore ?? selectedAlertItem.match.textScore ?? 0}% (Physical) + 0.15 × ${selectedAlertItem.match.contextScore ?? 0}% (Context)`}
                           </div>
                         </div>
                       </div>

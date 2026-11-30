@@ -51,6 +51,7 @@ function CCPOAlertsInner() {
   const enriched = useMemo(() => {
     if (!live) return [];
     return matches
+      .filter((m) => m.status === "confirmed" || (m.confidence || 0) >= 70)
       .map((m) => ({
         match: m,
         missing: allReports.find((r) => r.id === m.missingReportId) || null,
@@ -122,7 +123,7 @@ function CCPOAlertsInner() {
       let createdTotal = 0;
       const existing = [...matches];
       for (const missing of allReports.filter((r) => r.type === "missing" && r.status !== "resolved" && r.status !== "dismissed")) {
-        const created = await runAiScanAndPersistMatches(missing, allReports, existing, 55);
+        const created = await runAiScanAndPersistMatches(missing, allReports, existing, 70);
         createdTotal += created.length;
         for (const c of created) {
           existing.push({
@@ -133,8 +134,8 @@ function CCPOAlertsInner() {
       }
       showToast(
         createdTotal > 0
-          ? `Citywide 80/20 AI Scan discovered ${createdTotal} new candidate match(es).`
-          : "Citywide AI Scan complete — no new matches above threshold."
+          ? `Citywide Gated AI Scan discovered ${createdTotal} new verified candidate match(es) (≥70%).`
+          : "Citywide AI Scan complete — no new verified matches ≥70%."
       );
     } catch {
       showToast("AI Scan failed. Please try again.");
@@ -281,12 +282,28 @@ function CCPOAlertsInner() {
               <div className="space-y-4">
                 <div className="bg-emerald-50 border border-emerald-200 rounded-2xl px-5 py-4 flex items-center justify-between shadow-xs">
                   <div>
-                    <div className="text-emerald-900 font-extrabold text-xs sm:text-sm">
-                      80/20 AI Candidate Match
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-emerald-900 font-extrabold text-xs sm:text-sm">
+                        Gated AI Candidate Match (65/20/15)
+                      </span>
+                      <span
+                        className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${
+                          activeItem.match.confidence >= 85
+                            ? "bg-emerald-100 text-emerald-800 border-emerald-300"
+                            : "bg-amber-100 text-amber-800 border-amber-300"
+                        }`}
+                      >
+                        {activeItem.match.confidence >= 85 ? "High" : "Needs review"}
+                      </span>
+                      {activeItem.match.nameConflict && (
+                        <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-red-100 text-red-800 border border-red-300">
+                          ⚠ Name conflict – check
+                        </span>
+                      )}
                     </div>
-                    <div className="text-[11px] text-emerald-700">
-                      0.80 × {activeItem.match.facialScore ?? 0}% (Facial) + 0.20 ×{" "}
-                      {activeItem.match.textScore ?? 0}% (NLP)
+                    <div className="text-[11px] text-emerald-700 mt-0.5">
+                      {activeItem.match.formula ||
+                        `0.65 × ${activeItem.match.facialScore ?? 0}% (Face) + 0.20 × ${activeItem.match.physicalScore ?? activeItem.match.textScore ?? 0}% (Physical) + 0.15 × ${activeItem.match.contextScore ?? 0}% (Context)`}
                     </div>
                   </div>
                   <div className="text-2xl font-head font-extrabold text-emerald-700">
