@@ -19,7 +19,6 @@ const PROTECTED_CITIZEN_PATHS = [
   "/dashboard",
   "/cases",
   "/alerts",
-  "/report-missing",
   "/match-alert",
 ];
 
@@ -125,7 +124,7 @@ export default function DashboardShell({ children }) {
                 <span className="w-5 text-center shrink-0 inline-flex items-center justify-center text-base leading-none">
                   🧭
                 </span>
-                <span>Report Found</span>
+                <span>Report Sighting</span>
               </Link>
             </div>
           )}
@@ -211,7 +210,7 @@ export default function DashboardShell({ children }) {
                   <span className="w-5 text-center shrink-0 inline-flex items-center justify-center text-base leading-none">
                     🧭
                   </span>
-                  <span>Report Found</span>
+                  <span>Report Sighting</span>
                 </Link>
               )}
             </nav>

@@ -7,13 +7,6 @@ import { usePathname } from "next/navigation";
 import Button from "@/components/ui/Button";
 import { useAuth } from "@/components/AuthProvider";
 
-const navItems = [
-  { href: "/report-found", label: "Report Found" },
-  { href: "/map", label: "Live Map" },
-  { href: "/barangay/login", label: "Barangay Portal" },
-  { href: "/ccpo/login", label: "CCPO Portal" },
-];
-
 export default function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const pathname = usePathname();
@@ -54,48 +47,58 @@ export default function Navbar() {
           </div>
         </Link>
 
-        <nav className="hidden lg:flex items-center gap-1 bg-slate-100/80 p-1 rounded-xl border border-slate-200/60 shrink-0">
-          {navItems.map((item) => {
-            const isActive = pathname === item.href || pathname.startsWith(item.href + "/");
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all flex items-center gap-1.5 ${
-                  isActive
-                    ? "bg-[#0B2240] text-white shadow-xs"
-                    : "text-slate-600 hover:text-[#0B2240] hover:bg-white/70"
-                }`}
-              >
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
-        </nav>
-
-        <div className="hidden sm:flex items-center gap-2 shrink-0">
-          {isSignedIn ? (
-            <Button href={dashboardHref} variant="ghost" className="text-xs px-3.5 py-2 whitespace-nowrap">
-              My Dashboard
-            </Button>
-          ) : (
-            <Button href="/sign-in" variant="ghost" className="text-xs px-3.5 py-2 whitespace-nowrap">
-              Sign in
-            </Button>
-          )}
+        <nav className="hidden md:flex items-center gap-2 shrink-0">
+          <Link
+            href="/map"
+            className={`px-3.5 py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all ${
+              pathname === "/map"
+                ? "bg-[#0B2240] text-white shadow-xs"
+                : "text-slate-600 hover:text-[#0B2240] hover:bg-slate-100"
+            }`}
+          >
+            Live Map
+          </Link>
+          <div className="h-5 w-px bg-slate-200 mx-1" />
           <Button
-            href={isSignedIn ? "/report-missing" : "/sign-in?next=%2Freport-missing"}
+            href="/report-missing"
             variant="primary"
             className="text-xs px-4 py-2 whitespace-nowrap"
           >
             + Report Missing
           </Button>
+          <Button
+            href="/report-found"
+            variant="secondary"
+            className="text-xs px-4 py-2 whitespace-nowrap"
+          >
+            Report Sighting
+          </Button>
+        </nav>
+
+        <div className="hidden md:flex items-center gap-2 shrink-0">
+          {isSignedIn ? (
+            <Button
+              href={dashboardHref}
+              variant="ghost"
+              className="text-xs px-3.5 py-2 whitespace-nowrap"
+            >
+              My Dashboard
+            </Button>
+          ) : (
+            <Button
+              href="/sign-in"
+              variant="ghost"
+              className="text-xs px-4 py-2 whitespace-nowrap"
+            >
+              Sign in
+            </Button>
+          )}
         </div>
 
         <button
           type="button"
           onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-          className="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 transition-colors"
+          className="md:hidden inline-flex items-center justify-center w-10 h-10 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-100 transition-colors"
           aria-label="Toggle Menu"
         >
           {mobileMenuOpen ? (
@@ -111,44 +114,44 @@ export default function Navbar() {
       </div>
 
       {mobileMenuOpen && (
-        <div className="lg:hidden bg-white border-b border-slate-200 px-4 pt-3 pb-5 space-y-3 shadow-xl">
-          <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 px-2">
-            TraceNet Portals
-          </div>
+        <div className="md:hidden bg-white border-b border-slate-200 px-4 pt-3 pb-5 space-y-3 shadow-xl">
           <div className="grid grid-cols-1 gap-1.5">
-            {navItems.map((item) => {
-              const isActive = pathname === item.href;
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-bold transition-colors ${
-                    isActive
-                      ? "bg-[#0B2240] text-white"
-                      : "text-slate-700 hover:bg-slate-100"
-                  }`}
-                >
-                  <span>{item.label}</span>
-                  <span className="text-xs opacity-60">→</span>
-                </Link>
-              );
-            })}
-          </div>
-          <div className="pt-2 border-t border-slate-100 grid grid-cols-2 gap-2.5">
             <Link
-              href={isSignedIn ? dashboardHref : "/sign-in"}
+              href="/map"
               onClick={() => setMobileMenuOpen(false)}
-              className="text-center py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-bold transition-colors ${
+                pathname === "/map"
+                  ? "bg-[#0B2240] text-white"
+                  : "text-slate-700 hover:bg-slate-100"
+              }`}
             >
-              {isSignedIn ? "My Dashboard" : "Sign in"}
+              <span>Live Map</span>
+              <span className="text-xs opacity-60">→</span>
             </Link>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
             <Link
-              href={isSignedIn ? "/report-missing" : "/sign-in?next=%2Freport-missing"}
+              href="/report-missing"
               onClick={() => setMobileMenuOpen(false)}
               className="text-center py-2.5 rounded-xl bg-[#1967D2] text-xs font-bold text-white shadow-xs"
             >
               + Report Missing
+            </Link>
+            <Link
+              href="/report-found"
+              onClick={() => setMobileMenuOpen(false)}
+              className="text-center py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-[#0B2240]"
+            >
+              Report Sighting
+            </Link>
+          </div>
+          <div className="pt-2 border-t border-slate-100">
+            <Link
+              href={isSignedIn ? dashboardHref : "/sign-in"}
+              onClick={() => setMobileMenuOpen(false)}
+              className="block text-center py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50"
+            >
+              {isSignedIn ? "My Dashboard" : "Sign in"}
             </Link>
           </div>
         </div>

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
-import { Field, Input, Select } from "@/components/ui/Input";
+import { Field, Input } from "@/components/ui/Input";
 import BarangaySelect, { CEBU_CITY_BARANGAYS } from "@/components/ui/BarangaySelect";
 import Button from "@/components/ui/Button";
 import { isFirebaseConfigured } from "@/lib/firebase";
@@ -122,11 +122,6 @@ export default function SignUpPage() {
               placeholder="Start typing a barangay..."
               onChange={setBarangay}
             />
-          </Field>
-          <Field label="Role">
-            <Select defaultValue="citizen" disabled>
-              <option value="citizen">Citizen / Family member</option>
-            </Select>
           </Field>
           <Field label="Password">
             <Input

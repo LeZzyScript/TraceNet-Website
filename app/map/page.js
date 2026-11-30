@@ -5,37 +5,23 @@ import Link from "next/link";
 import "maplibre-gl/dist/maplibre-gl.css";
 import DashboardShell from "@/components/DashboardShell";
 import { Card } from "@/components/ui/Card";
-import { useAuth } from "@/components/AuthProvider";
 import { useLiveCases } from "@/lib/useLiveCases";
 import { isFirebaseConfigured } from "@/lib/firebase";
-import { subscribePublicVerifiedReports } from "@/lib/liveData";
-import { findBestMatchForReport } from "@/lib/reportMapper";
-import { loadMapLibre, OPENFREEMAP_LIBERTY_STYLE } from "@/lib/mapStyle";
 import {
-  BARANGAY_CENTROIDS,
-  CEBU_CITY_CENTER,
-  filterNearbyCases,
-  getBarangayCoords,
-} from "@/lib/geo";
+  ensureGuestSession,
+  subscribePublicVerifiedReports,
+  subscribeReports,
+} from "@/lib/liveData";
+import { CEBU_CITY_CENTER, computeHotspots, getBarangayCoords } from "@/lib/geo";
+import { loadMapLibre, OPENFREEMAP_LIBERTY_STYLE } from "@/lib/mapStyle";
 
-const RADIUS_OPTIONS = [
-  { label: "1 km", value: 1 },
-  { label: "3 km", value: 3 },
-  { label: "5 km", value: 5 },
-  { label: "10 km", value: 10 },
-  { label: "All Cebu City", value: 0 },
-];
-
-export default function SightingsMapPage() {
-  const { user, profile } = useAuth();
-  const { live, allReports, matches } = useLiveCases();
-  const [publicReports, setPublicReports] = useState([]);
-  const [publicError, setPublicError] = useState("");
-  const [centerBarangay, setCenterBarangay] = useState("Labangon");
-  const [customCenter, setCustomCenter] = useState(null);
-  const [radiusKm, setRadiusKm] = useState(0);
+export default function LiveMapPage() {
+  const { live, loading: liveLoading, allReports } = useLiveCases();
+  const [guestReports, setGuestReports] = useState([]);
+  const [guestLoading, setGuestLoading] = useState(false);
+  const [period, setPeriod] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
-  const [selectedPin, setSelectedPin] = useState(null);
+  const [selectedBarangay, setSelectedBarangay] = useState(null);
   const [mapState, setMapState] = useState("loading");
 
   const mapContainerRef = useRef(null);
@@ -43,76 +29,73 @@ export default function SightingsMapPage() {
   const maplibreglRef = useRef(null);
   const markersRef = useRef([]);
 
-  const isSignedIn = Boolean(user && !user.isAnonymous);
-
-  useEffect(() => {
-    if (profile?.barangay) {
-      const hasCentroid = BARANGAY_CENTROIDS.some((b) => b.name === profile.barangay);
-      if (hasCentroid) setCenterBarangay(profile.barangay);
-    }
-  }, [profile?.barangay]);
-
   useEffect(() => {
     if (live || !isFirebaseConfigured) return undefined;
-    const unsub = subscribePublicVerifiedReports(
-      (rows) => {
-        setPublicReports(rows);
-        setPublicError("");
-      },
-      (err) => {
-        setPublicReports([]);
-        if (err?.code === "permission-denied") {
-          setPublicError("Sign in with a citizen account to view live Cebu City case pins.");
+    let active = true;
+    let unsub = null;
+    setGuestLoading(true);
+
+    async function connect() {
+      await ensureGuestSession().catch(() => {});
+      if (!active) return;
+      unsub = subscribeReports(
+        (rows) => {
+          if (!active) return;
+          setGuestReports(rows);
+          setGuestLoading(false);
+        },
+        () => {
+          if (!active) return;
+          if (unsub) unsub();
+          unsub = subscribePublicVerifiedReports(
+            (rows) => {
+              if (!active) return;
+              setGuestReports(rows);
+              setGuestLoading(false);
+            },
+            () => {
+              if (!active) return;
+              setGuestReports([]);
+              setGuestLoading(false);
+            }
+          );
         }
-      }
-    );
-    return () => unsub();
+      );
+    }
+
+    connect();
+    return () => {
+      active = false;
+      if (unsub) unsub();
+    };
   }, [live]);
 
-  const centerCoords = useMemo(() => {
-    if (customCenter) return customCenter;
-    return (
-      getBarangayCoords(centerBarangay) || {
-        latitude: CEBU_CITY_CENTER.latitude,
-        longitude: CEBU_CITY_CENTER.longitude,
-        name: "Cebu City",
-      }
-    );
-  }, [customCenter, centerBarangay]);
+  const rawReports = live ? allReports : guestReports;
+  const loading = live ? liveLoading : guestLoading;
 
-  const sourceReports = useMemo(() => {
-    const raw = live ? allReports : publicReports;
-    return raw.filter((r) => {
-      if (r.status === "resolved" || r.status === "dismissed") return false;
-      const isPublicVerified = r.status === "verified" || r.status === "forwarded";
-      const isOwnPending = isSignedIn && r.reportedByUid === user?.uid;
-      return isPublicVerified || isOwnPending;
-    });
-  }, [live, allReports, publicReports, isSignedIn, user?.uid]);
+  const filteredReports = useMemo(() => {
+    const activeOnly = rawReports.filter((r) => r.status !== "dismissed");
+    const byType =
+      typeFilter === "all" ? activeOnly : activeOnly.filter((r) => r.type === typeFilter);
+    if (period === "all") return byType;
+    const days = period === "month" ? 30 : 90;
+    const cutoff = Date.now() - days * 24 * 3600 * 1000;
+    return byType.filter((r) => !r.createdAt || r.createdAt.getTime() >= cutoff);
+  }, [rawReports, typeFilter, period]);
 
-  const nearbyCases = useMemo(() => {
-    const within = filterNearbyCases(
-      centerCoords.latitude,
-      centerCoords.longitude,
-      sourceReports,
-      radiusKm
-    );
-    if (typeFilter === "all") return within;
-    return within.filter((r) => r.type === typeFilter);
-  }, [centerCoords, sourceReports, radiusKm, typeFilter]);
+  const hotspots = useMemo(() => {
+    if (filteredReports.length === 0) return [];
+    return computeHotspots(filteredReports);
+  }, [filteredReports]);
 
-  const activePin = useMemo(() => {
-    if (selectedPin && nearbyCases.some((c) => c.id === selectedPin.id)) {
-      return nearbyCases.find((c) => c.id === selectedPin.id);
-    }
-    return nearbyCases[0] || null;
-  }, [selectedPin, nearbyCases]);
+  const topHotspots = hotspots.slice(0, 6);
 
-  const activePinMatch = useMemo(() => {
-    if (!activePin || !isSignedIn) return null;
-    if (activePin.reportedByUid !== user?.uid) return null;
-    return findBestMatchForReport(matches, activePin.id);
-  }, [activePin, isSignedIn, user?.uid, matches]);
+  const summary = useMemo(() => {
+    const total = filteredReports.length;
+    const missing = filteredReports.filter((r) => r.type !== "sighting").length;
+    const sightings = filteredReports.filter((r) => r.type === "sighting").length;
+    return { total, missing, sightings, barangays: hotspots.length };
+  }, [filteredReports, hotspots]);
 
   useEffect(() => {
     let cancelled = false;
@@ -162,72 +145,70 @@ export default function SightingsMapPage() {
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || mapState !== "ready") return;
-    const zoom = radiusKm === 1 ? 14.5 : radiusKm === 3 ? 13.5 : radiusKm === 5 ? 12.8 : 12;
-    map.flyTo({
-      center: [centerCoords.longitude, centerCoords.latitude],
-      zoom,
-      duration: 750,
-    });
-  }, [centerCoords, radiusKm, mapState]);
-
-  useEffect(() => {
-    const map = mapRef.current;
     const maplibregl = maplibreglRef.current;
     if (!map || !maplibregl || mapState !== "ready") return;
 
     for (const m of markersRef.current) m.remove();
     markersRef.current = [];
 
-    for (const c of nearbyCases) {
-      const isSighting = c.type === "sighting";
-      const isSelected = activePin?.id === c.id;
+    for (const h of hotspots) {
+      const coords = getBarangayCoords(h.name);
+      if (!coords) continue;
+
+      const isHigh = h.cases >= 10;
+      const isMed = h.cases >= 4 && h.cases < 10;
+      const size = isHigh ? 44 : isMed ? 36 : 28;
+      const bg = isHigh ? "#E11D48" : isMed ? "#EA580C" : "#059669";
+
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.style.display = "inline-flex";
-      btn.style.alignItems = "center";
-      btn.style.gap = "4px";
-      btn.style.padding = "3px 9px";
+      btn.style.width = `${size}px`;
+      btn.style.height = `${size}px`;
       btn.style.borderRadius = "9999px";
-      btn.style.fontSize = "11px";
-      btn.style.fontWeight = "800";
+      btn.style.background = bg;
       btn.style.color = "#FFFFFF";
-      btn.style.background = isSighting ? "#0D9488" : "#E11D48";
-      btn.style.border = isSelected ? "2.5px solid #0B2240" : "2px solid #FFFFFF";
-      btn.style.boxShadow = "0 4px 12px rgba(15, 23, 42, 0.25)";
+      btn.style.border = "2.5px solid #FFFFFF";
+      btn.style.fontWeight = "800";
+      btn.style.fontSize = "12px";
+      btn.style.boxShadow = "0 6px 16px rgba(15,23,42,0.28)";
       btn.style.cursor = "pointer";
-      btn.style.whiteSpace = "nowrap";
-      btn.textContent = `${isSighting ? "●" : "!"} ${c.name.split(" ")[0]}`;
+      btn.style.display = "flex";
+      btn.style.alignItems = "center";
+      btn.style.justifyContent = "center";
+      btn.textContent = String(h.cases);
 
       btn.addEventListener("click", () => {
-        setSelectedPin(c);
-        map.flyTo({ center: [c.longitude, c.latitude], zoom: 14.2, duration: 600 });
+        setSelectedBarangay({
+          name: h.name,
+          count: h.cases,
+          level: isHigh ? "High (10+)" : isMed ? "Medium (4–9)" : "Low (1–3)",
+          coords: `${coords.latitude.toFixed(4)}° N, ${coords.longitude.toFixed(4)}° E`,
+        });
+        map.flyTo({ center: [coords.longitude, coords.latitude], zoom: 13.8, duration: 700 });
       });
 
       const marker = new maplibregl.Marker({ element: btn })
-        .setLngLat([c.longitude, c.latitude])
+        .setLngLat([coords.longitude, coords.latitude])
         .addTo(map);
-
       markersRef.current.push(marker);
     }
-  }, [nearbyCases, activePin?.id, mapState]);
+  }, [hotspots, mapState]);
 
-  function handleSelectCard(c) {
-    setSelectedPin(c);
-    if (mapRef.current && mapState === "ready") {
-      mapRef.current.flyTo({ center: [c.longitude, c.latitude], zoom: 14.2, duration: 600 });
-    }
-  }
-
-  function handleUseDeviceGps() {
-    if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition((pos) => {
-      setCustomCenter({
-        latitude: pos.coords.latitude,
-        longitude: pos.coords.longitude,
-        name: "My GPS Location",
-      });
+  function focusHotspot(h) {
+    const coords = getBarangayCoords(h.name);
+    const isHigh = h.cases >= 10;
+    const isMed = h.cases >= 4 && h.cases < 10;
+    setSelectedBarangay({
+      name: h.name,
+      count: h.cases,
+      level: isHigh ? "High (10+)" : isMed ? "Medium (4–9)" : "Low (1–3)",
+      coords: coords
+        ? `${coords.latitude.toFixed(4)}° N, ${coords.longitude.toFixed(4)}° E`
+        : "Cebu City",
     });
+    if (coords && mapRef.current && mapState === "ready") {
+      mapRef.current.flyTo({ center: [coords.longitude, coords.latitude], zoom: 13.8, duration: 700 });
+    }
   }
 
   return (
@@ -236,86 +217,64 @@ export default function SightingsMapPage() {
         <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
           <div>
             <h1 className="font-head font-extrabold text-2xl text-navy-900">
-              Cebu City Sightings &amp; Verified Cases Map
+              Live Cebu City Reports Heatmap
             </h1>
             <p className="text-sm text-ink-500">
-              Interactive MapLibre map of verified missing person reports and sightings across Cebu City
+              All active missing person and sighting reports clustered across Cebu City&rsquo;s 80 barangays
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleUseDeviceGps}
-              className="px-3.5 py-2 rounded-md bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold cursor-pointer"
+            <Link
+              href="/report-missing"
+              className="px-3.5 py-2 rounded-md bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold"
             >
-              📍 Center on My GPS
-            </button>
+              + Report Missing
+            </Link>
             <Link
               href="/report-found"
               className="px-3.5 py-2 rounded-md bg-navy-900 hover:bg-navy-950 text-white text-xs font-bold"
             >
-              + Report Found Person
+              Report Sighting
             </Link>
           </div>
         </div>
 
-        {publicError && !isSignedIn && (
-          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
-            <span>{publicError}</span>
-            <Link href="/sign-in?next=%2Fmap" className="font-bold underline">
-              Sign in →
-            </Link>
-          </div>
-        )}
-
-        <Card className="p-4 mb-6 flex flex-wrap items-center justify-between gap-4">
+        <Card className="p-3.5 mb-5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold text-navy-900">Reference Barangay:</span>
-            <select
-              value={centerBarangay}
-              onChange={(e) => {
-                setCustomCenter(null);
-                setCenterBarangay(e.target.value);
-              }}
-              className="rounded-md border border-line bg-paper px-3 py-1.5 text-xs font-bold text-navy-900"
-            >
-              {BARANGAY_CENTROIDS.map((b) => (
-                <option key={b.name} value={b.name}>
-                  Brgy. {b.name}
-                </option>
+            <span className="text-xs font-bold text-navy-900">Period:</span>
+            <div className="flex gap-1 bg-slate-100 p-1 rounded-lg">
+              {[
+                { id: "month", label: "Last 30 Days" },
+                { id: "quarter", label: "Last 90 Days" },
+                { id: "all", label: "All Time" },
+              ].map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setPeriod(p.id)}
+                  className={`px-3 py-1 rounded-md text-xs font-bold cursor-pointer transition-colors ${
+                    period === p.id
+                      ? "bg-brand-600 text-white shadow-xs"
+                      : "text-ink-600 hover:text-navy-900"
+                  }`}
+                >
+                  {p.label}
+                </button>
               ))}
-            </select>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs font-bold text-navy-900 mr-1">Radius:</span>
-            {RADIUS_OPTIONS.map((opt) => (
-              <button
-                key={opt.label}
-                type="button"
-                onClick={() => setRadiusKm(opt.value)}
-                className={`px-2.5 py-1 rounded-md text-xs font-extrabold border cursor-pointer transition-colors ${
-                  radiusKm === opt.value
-                    ? "bg-brand-600 text-white border-brand-600"
-                    : "bg-paper text-ink-700 border-line hover:bg-slate-100"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+            </div>
           </div>
 
           <div className="flex items-center gap-1.5">
             {[
-              { id: "all", label: "All Pins" },
-              { id: "missing", label: "🔴 Missing" },
-              { id: "sighting", label: "🟢 Sightings" },
+              { id: "all", label: "All Reports" },
+              { id: "missing", label: "Missing" },
+              { id: "sighting", label: "Sightings" },
             ].map((t) => (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => setTypeFilter(t.id)}
-                className={`px-2.5 py-1 rounded-md text-xs font-bold border cursor-pointer ${
+                className={`px-3 py-1.5 rounded-md text-xs font-bold border cursor-pointer ${
                   typeFilter === t.id
                     ? "bg-navy-900 text-white border-navy-900"
                     : "bg-paper text-ink-700 border-line"
@@ -328,140 +287,124 @@ export default function SightingsMapPage() {
         </Card>
 
         <div className="grid lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 relative rounded-xl overflow-hidden border border-line bg-[#E4ECF5] h-[460px] shadow-xs">
+          <div className="lg:col-span-2 relative rounded-xl overflow-hidden border border-line bg-[#E8EEF5] h-[460px] shadow-xs">
             <div ref={mapContainerRef} className="w-full h-full" />
 
             {mapState === "loading" && (
               <div className="absolute inset-0 flex items-center justify-center bg-slate-100/80 text-xs font-semibold text-ink-500 pointer-events-none">
-                Loading MapLibre Cebu City map...
+                Loading MapLibre Cebu City heatmap...
               </div>
             )}
 
             {mapState === "error" && (
               <div className="absolute inset-0 flex items-center justify-center bg-slate-100 text-xs text-ink-600 px-6 text-center">
-                Unable to initialize MapLibre WebGL in this browser. Browse active verified cases in the list on the right.
+                Unable to initialize MapLibre WebGL in this browser. Inspect live barangay rankings on the right.
               </div>
             )}
 
             <div className="absolute top-3 left-3 bg-white/95 backdrop-blur-xs border border-line rounded-lg px-3 py-2 shadow-xs z-10 pointer-events-none">
               <div className="text-xs font-extrabold text-navy-900">
-                📍 Centered: {customCenter ? customCenter.name : `Brgy. ${centerBarangay}`}
+                Cebu City — Live Report Hotspots
               </div>
               <div className="text-[11px] text-ink-500">
-                Showing <strong>{nearbyCases.length}</strong> verified case(s){" "}
-                {radiusKm > 0 ? `within ${radiusKm} km` : "across Cebu City"}
+                {hotspots.length > 0
+                  ? "Click any cluster pin to inspect barangay density"
+                  : "No active reports in this filter yet"}
               </div>
             </div>
 
-            {activePin && (
-              <div className="absolute bottom-3 left-3 right-3 sm:right-auto sm:max-w-xs bg-white/95 backdrop-blur-md border border-line rounded-xl p-3.5 shadow-lg z-20 text-xs">
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <span
-                    className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
-                      activePin.type === "sighting"
-                        ? "bg-teal-100 text-teal-800"
-                        : "bg-rose-100 text-rose-800"
-                    }`}
-                  >
-                    {activePin.type === "sighting" ? "Found / Sighting" : "Missing Person"}
+            {selectedBarangay && (
+              <div className="absolute bottom-3 right-3 bg-white/95 backdrop-blur-md border border-line rounded-xl p-3.5 text-xs shadow-lg max-w-[230px] z-10">
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="font-extrabold text-navy-900">
+                    📍 Brgy. {selectedBarangay.name}
                   </span>
-                  <span className="font-mono font-bold text-brand-600">
-                    {activePin.distanceKm} km away
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-brand-600">
+                    {selectedBarangay.count} Reports
                   </span>
                 </div>
-                <div className="flex items-start gap-2.5">
-                  {activePin.photoUrl && (
-                    <img
-                      src={activePin.photoUrl}
-                      alt={activePin.name}
-                      className="w-12 h-12 rounded-md object-cover border border-line shrink-0"
-                    />
-                  )}
-                  <div className="min-w-0">
-                    <div className="font-bold text-sm text-navy-900 truncate">
-                      {activePin.name} {activePin.age ? `(${activePin.age})` : ""}
-                    </div>
-                    <div className="text-ink-500 mt-0.5">{activePin.location}</div>
-                  </div>
+                <div className="text-[11px] text-ink-500">
+                  Density Tier: <strong className="text-ink-800">{selectedBarangay.level}</strong>
                 </div>
-                <div className="text-ink-400 mt-1.5 line-clamp-2">{activePin.description}</div>
-                <div className="mt-2.5 pt-2 border-t border-line flex items-center justify-between gap-2">
-                  <Link
-                    href={`/case-status?id=${activePin.id}`}
-                    className="font-bold text-brand-600 hover:underline"
-                  >
-                    View Case Details →
-                  </Link>
-                  {activePinMatch ? (
-                    <Link
-                      href={`/match-alert?id=${activePinMatch.id}`}
-                      className="font-bold text-[#0E8FA3] hover:underline"
-                    >
-                      AI Match ({activePinMatch.confidence}%)
-                    </Link>
-                  ) : (
-                    <Link
-                      href="/report-found"
-                      className="font-bold text-[#0E8FA3] hover:underline"
-                    >
-                      Report Sighting
-                    </Link>
-                  )}
+                <div className="text-[10px] font-mono text-ink-400 mt-0.5">
+                  {selectedBarangay.coords}
                 </div>
               </div>
             )}
+
+            <div className="absolute bottom-3 left-3 bg-white/95 backdrop-blur-md border border-line rounded-xl px-3.5 py-2.5 text-[11px] text-ink-700 space-y-1 shadow-xs z-10">
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-ink-400">
+                Hotspot Legend
+              </div>
+              <div className="flex items-center gap-2 font-semibold">
+                <span className="w-2.5 h-2.5 rounded-full bg-rose-600" />
+                <span>High (10+)</span>
+              </div>
+              <div className="flex items-center gap-2 font-semibold">
+                <span className="w-2.5 h-2.5 rounded-full bg-orange-500" />
+                <span>Medium (4–9)</span>
+              </div>
+              <div className="flex items-center gap-2 font-semibold">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-600" />
+                <span>Low (1–3)</span>
+              </div>
+            </div>
           </div>
 
-          <div className="space-y-3">
-            <div className="text-xs font-extrabold uppercase tracking-wider text-ink-500">
-              Verified Cases ({nearbyCases.length})
-            </div>
-            {nearbyCases.length === 0 ? (
-              <Card className="p-6 text-center text-xs text-ink-500 space-y-2">
-                <div>
-                  No verified active cases found{" "}
-                  {radiusKm > 0 ? `within ${radiusKm} km of Brgy. ${centerBarangay}` : "right now"}.
-                </div>
-                <div className="text-[11px] text-ink-400">
-                  Submitted reports appear on the public map once verified by barangay officials.
-                </div>
-              </Card>
-            ) : (
-              nearbyCases.map((c) => {
-                const isPendingMine = c.status !== "verified" && c.status !== "forwarded";
-                return (
-                  <Card
-                    key={c.id}
-                    onClick={() => handleSelectCard(c)}
-                    className={`p-3.5 cursor-pointer transition-all ${
-                      activePin?.id === c.id
-                        ? "border-brand-600 ring-2 ring-brand-100"
-                        : "hover:border-slate-300"
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="font-bold text-xs text-navy-900">
-                          {c.name} {c.age ? `· ${c.age}` : ""}
-                        </div>
-                        <div className="text-[11px] text-ink-400 mt-0.5">{c.location}</div>
-                        {isPendingMine && (
-                          <span className="inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                            Pending Verification (Your Report)
-                          </span>
-                        )}
+          <div className="space-y-4">
+            <Card className="p-5">
+              <h2 className="text-sm font-extrabold text-navy-900 mb-1">Top Hotspot Barangays</h2>
+              <p className="text-[11px] text-ink-400 mb-4">Ranked by live report frequency</p>
+              {topHotspots.length === 0 ? (
+                <p className="text-xs text-ink-500 py-4 text-center">
+                  {loading ? "Loading live reports..." : "No reported cases in this period."}
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {topHotspots.map((h) => (
+                    <button
+                      key={h.name}
+                      type="button"
+                      onClick={() => focusHotspot(h)}
+                      className="w-full text-left hover:bg-slate-50 rounded-lg p-1.5 -mx-1.5 transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between text-xs mb-1.5">
+                        <span className="font-bold text-ink-700">Brgy. {h.name}</span>
+                        <span className="font-extrabold text-navy-900">{h.cases} reports</span>
                       </div>
-                      <span className="text-[11px] font-mono font-extrabold px-2 py-0.5 rounded-full bg-brand-50 text-brand-600 shrink-0">
-                        {c.distanceKm} km
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-ink-600 mt-2 pt-2 border-t border-dashed border-line line-clamp-2">
-                      {c.description || "No clothing description provided."}
-                    </div>
-                  </Card>
-                );
-              })
-            )}
+                      <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full ${h.color} rounded-full transition-all duration-300`}
+                          style={{ width: `${h.percent}%` }}
+                        />
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </Card>
+
+            <Card className="p-5">
+              <h2 className="text-sm font-extrabold text-navy-900 mb-3">Live Report Summary</h2>
+              <div className="space-y-2.5 text-xs">
+                <div className="flex justify-between items-center py-1.5 border-b border-line">
+                  <span className="text-ink-500 font-medium">Total active reports</span>
+                  <span className="font-extrabold text-sm text-navy-900">{summary.total}</span>
+                </div>
+                <div className="flex justify-between items-center py-1.5 border-b border-line">
+                  <span className="text-ink-500 font-medium">Missing persons</span>
+                  <span className="font-extrabold text-sm text-rose-600">{summary.missing}</span>
+                </div>
+                <div className="flex justify-between items-center py-1.5 border-b border-line">
+                  <span className="text-ink-500 font-medium">Sightings</span>
+                  <span className="font-extrabold text-sm text-teal-600">{summary.sightings}</span>
+                </div>
+                <div className="flex justify-between items-center py-1">
+                  <span className="text-ink-500 font-medium">Barangays affected</span>
+                  <span className="font-extrabold text-sm text-emerald-600">{summary.barangays}</span>
+                </div>
+              </div>
+            </Card>
           </div>
         </div>
       </div>

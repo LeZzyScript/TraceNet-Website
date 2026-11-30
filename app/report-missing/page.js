@@ -63,6 +63,7 @@ export default function ReportMissingPage() {
   const [photoFiles, setPhotoFiles] = useState([]);
   const [formData, setFormData] = useState(EMPTY_FORM);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [privacyConsent, setPrivacyConsent] = useState(false);
   const [prefilled, setPrefilled] = useState(false);
 
   useEffect(() => {
@@ -95,7 +96,7 @@ export default function ReportMissingPage() {
     setPhotoFiles((prev) => prev.filter((_, i) => i !== index));
   }
 
-  const needsSignIn = !authLoading && (!user || user.isAnonymous);
+  const isGuest = !authLoading && (!user || user.isAnonymous);
 
   function getFullName() {
     return composeFullName(formData);
@@ -117,10 +118,6 @@ export default function ReportMissingPage() {
       setError("Report submission is unavailable until Firebase is configured on this deployment.");
       return;
     }
-    if (!user || user.isAnonymous) {
-      setError("Please sign in to submit a missing person report.");
-      return;
-    }
     const personError = validateNameParts(formData, { label: "Missing person's" });
     if (personError) {
       setError(personError);
@@ -139,6 +136,10 @@ export default function ReportMissingPage() {
     const contactError = validateContact(formData.contactNumber);
     if (contactError) {
       setError(contactError);
+      return;
+    }
+    if (isGuest && !privacyConsent) {
+      setError("Please agree to the Data Privacy Act (RA 10173) consent notice to submit as a guest.");
       return;
     }
     if (!formData.barangay.trim()) {
@@ -242,20 +243,6 @@ export default function ReportMissingPage() {
         </p>
 
         <form onSubmit={handleReviewSubmit} className="space-y-8">
-          {needsSignIn && (
-            <div className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-              You need to be signed in to file a missing person report.{" "}
-              <Link href="/sign-in?next=%2Freport-missing" className="font-bold underline">
-                Sign in
-              </Link>{" "}
-              or{" "}
-              <Link href="/sign-up" className="font-bold underline">
-                create an account
-              </Link>
-              .
-            </div>
-          )}
-
           <Card className="p-6">
             <SectionLabel>Person details (Step 1 of 3)</SectionLabel>
             <div className="mb-4">
@@ -481,6 +468,30 @@ export default function ReportMissingPage() {
             </Field>
           </Card>
 
+          {isGuest && (
+            <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-navy-900 leading-relaxed">
+              <strong>Guest Reporting Enabled:</strong> You can file a missing person report without
+              an account. Please complete your personal &amp; contact details in Step 3 so Barangay
+              and CCPO officials can verify the report and reach you.
+            </div>
+          )}
+
+          {isGuest && (
+            <label className="flex items-start gap-2.5 text-xs text-ink-600 cursor-pointer leading-relaxed bg-white border border-line rounded-lg p-4">
+              <input
+                type="checkbox"
+                checked={privacyConsent}
+                onChange={(e) => setPrivacyConsent(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-line text-brand-600 shrink-0"
+              />
+              <span>
+                I consent to the processing of my personal contact information and submitted report
+                strictly for missing-person identification and coordination under the{" "}
+                <strong>Data Privacy Act of 2012 (RA 10173)</strong>.
+              </span>
+            </label>
+          )}
+
           {error && (
             <div className="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">
               {error}
@@ -491,7 +502,7 @@ export default function ReportMissingPage() {
             type="submit"
             variant="primary"
             className="w-full py-3.5 text-base shadow-button"
-            disabled={submitting || needsSignIn}
+            disabled={submitting}
           >
             Review &amp; Confirm Report
           </Button>
