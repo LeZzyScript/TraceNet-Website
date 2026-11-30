@@ -1,4 +1,7 @@
 import { NextResponse } from "next/server";
+
+// DeepFace scoring on the AI service can take several seconds per pair (Vercel Hobby max: 60s).
+export const maxDuration = 60;
 import {
   checkHardFilters,
   computeWeightedMatch,
@@ -16,6 +19,12 @@ import {
 } from "@/lib/aiMatcher";
 
 const AI_SERVICE_URL = (process.env.NEXT_PUBLIC_AI_SERVICE_URL || "").trim();
+// Server-only shared secret (never NEXT_PUBLIC_): the AI service rejects requests without it.
+const AI_SERVICE_KEY = (process.env.AI_SERVICE_KEY || "").trim();
+const serviceHeaders = () => ({
+  "Content-Type": "application/json",
+  ...(AI_SERVICE_KEY ? { "X-TraceNet-Key": AI_SERVICE_KEY } : {}),
+});
 // DeepFace downloads and embeds both photos on CPU (several seconds), so allow time.
 const MATCH_TIMEOUT_MS = Number(process.env.AI_MATCH_TIMEOUT_MS) || 25000;
 
@@ -26,7 +35,7 @@ async function tryFastApiMatch(missingReport, sightingReport) {
   try {
     const res = await fetch(`${AI_SERVICE_URL.replace(/\/$/, "")}/match`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: serviceHeaders(),
       body: JSON.stringify({ missingReport, sightingReport }),
       signal: controller.signal,
     });

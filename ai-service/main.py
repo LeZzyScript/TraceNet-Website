@@ -16,6 +16,7 @@ Run locally:
   uvicorn main:app --app-dir ai-service --host 0.0.0.0 --port 8000
 """
 
+from collections import OrderedDict
 from datetime import date, datetime
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional
@@ -24,7 +25,8 @@ import os
 import re
 import tempfile
 import requests
-from fastapi import FastAPI
+import hmac
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -65,6 +67,16 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+# Shared secret between the TraceNet web app (server side) and this service. When set, /match
+# and /embed reject requests without a matching X-TraceNet-Key header; /health stays public.
+AI_SERVICE_KEY = os.environ.get("AI_SERVICE_KEY", "").strip()
+
+
+def require_key(x_tracenet_key: Optional[str] = Header(default=None)) -> None:
+    if AI_SERVICE_KEY and not hmac.compare_digest((x_tracenet_key or "").encode(), AI_SERVICE_KEY.encode()):
+        raise HTTPException(status_code=401, detail="Missing or invalid X-TraceNet-Key")
 
 
 class ReportPayload(BaseModel):
@@ -211,7 +223,23 @@ def cosine_distance(a: List[float], b: List[float]) -> Optional[float]:
     return 1.0 - dot / (na * nb)
 
 
+_EMBED_CACHE: "OrderedDict[str, List[List[float]]]" = OrderedDict()
+_EMBED_CACHE_MAX = 256
+
+
 def embed_photo(url: str) -> List[List[float]]:
+    """Facenet512 embeddings for one photo, cached by URL so a scan embeds each photo once."""
+    if url in _EMBED_CACHE:
+        _EMBED_CACHE.move_to_end(url)
+        return _EMBED_CACHE[url]
+    result = _embed_photo_uncached(url)
+    _EMBED_CACHE[url] = result
+    while len(_EMBED_CACHE) > _EMBED_CACHE_MAX:
+        _EMBED_CACHE.popitem(last=False)
+    return result
+
+
+def _embed_photo_uncached(url: str) -> List[List[float]]:
     """Facenet512 embeddings for the faces in one photo (lenient detection, as before)."""
     path = ""
     try:
@@ -372,11 +400,12 @@ def health() -> Dict[str, Any]:
         "deepfaceLoaded": DEEPFACE_AVAILABLE,
         "spacyLoaded": SPACY_AVAILABLE,
         "faceModel": FACE_MODEL,
+        "keyRequired": bool(AI_SERVICE_KEY),
         "weights": {"facial": FACIAL_WEIGHT, "text": TEXT_WEIGHT},
     }
 
 
-@app.post("/embed")
+@app.post("/embed", dependencies=[Depends(require_key)])
 def embed(req: EmbedRequest) -> Dict[str, Any]:
     """Facenet512 embeddings for a report's photos, to store on the report as `faceData`."""
     urls = photo_urls(req)
@@ -398,7 +427,7 @@ def embed(req: EmbedRequest) -> Dict[str, Any]:
     }
 
 
-@app.post("/match")
+@app.post("/match", dependencies=[Depends(require_key)])
 def match_pair(req: MatchPairRequest) -> Dict[str, Any]:
     missing, sighting = req.missingReport, req.sightingReport
     base = {"missingReportId": missing.id, "sightingReportId": sighting.id}

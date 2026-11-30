@@ -1,6 +1,15 @@
 import { NextResponse } from "next/server";
 
+// DeepFace scoring on the AI service can take several seconds per pair (Vercel Hobby max: 60s).
+export const maxDuration = 60;
+
 const AI_SERVICE_URL = (process.env.NEXT_PUBLIC_AI_SERVICE_URL || "").trim();
+// Server-only shared secret (never NEXT_PUBLIC_): the AI service rejects requests without it.
+const AI_SERVICE_KEY = (process.env.AI_SERVICE_KEY || "").trim();
+const serviceHeaders = () => ({
+  "Content-Type": "application/json",
+  ...(AI_SERVICE_KEY ? { "X-TraceNet-Key": AI_SERVICE_KEY } : {}),
+});
 const EMBED_TIMEOUT_MS = Number(process.env.AI_EMBED_TIMEOUT_MS) || 45000;
 
 /**
@@ -31,7 +40,7 @@ export async function POST(request) {
   try {
     const res = await fetch(`${AI_SERVICE_URL.replace(/\/$/, "")}/embed`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: serviceHeaders(),
       body: JSON.stringify({ photoUrls }),
       signal: controller.signal,
     });

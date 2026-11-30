@@ -38,3 +38,6 @@ ccpo-admin-accounts.txt
 # local Python environment for the AI service
 ai-service/.venv/
 __pycache__/
+
+# AI service shared secret (never commit)
+ai-service-key.txt
