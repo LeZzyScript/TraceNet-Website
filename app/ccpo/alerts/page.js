@@ -80,11 +80,11 @@ function CCPOAlertsInner() {
   const activeTier =
     fiswgTier ||
     activeItem?.match.fiswgTier ||
-    (activeItem ? recommendFiswgTier(activeItem.match.confidence || 0) : 2);
+    (activeItem ? recommendFiswgTier(activeItem.match.confidence || 0).tier : 2);
 
   function selectMatch(item) {
     setSelectedId(item.match.id);
-    setFiswgTier(item.match.fiswgTier || recommendFiswgTier(item.match.confidence || 0));
+    setFiswgTier(item.match.fiswgTier || recommendFiswgTier(item.match.confidence || 0).tier);
     setSelectedFeatures(Array.isArray(item.match.fiswgFeatures) ? item.match.fiswgFeatures : []);
     setReviewerNotes(item.match.reviewerNotes || "");
   }
@@ -380,12 +380,13 @@ function CCPOAlertsInner() {
 
                     <div className="flex flex-wrap gap-1.5">
                       {FISWG_FEATURES.map((feat) => {
-                        const checked = selectedFeatures.includes(feat);
+                        const checked = selectedFeatures.includes(feat.id);
                         return (
                           <button
-                            key={feat}
+                            key={feat.id}
                             type="button"
-                            onClick={() => toggleFeature(feat)}
+                            title={feat.hint}
+                            onClick={() => toggleFeature(feat.id)}
                             className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer ${
                               checked
                                 ? "bg-blue-50 text-[#1967D2] border-[#1967D2]"
@@ -393,7 +394,7 @@ function CCPOAlertsInner() {
                             }`}
                           >
                             {checked ? "✓ " : ""}
-                            {feat}
+                            {feat.label}
                           </button>
                         );
                       })}
