@@ -6,12 +6,18 @@ import { useRouter } from "next/navigation";
 import DashboardShell from "@/components/DashboardShell";
 import { Card } from "@/components/ui/Card";
 import { Field, Input, Textarea, Select, FileUpload } from "@/components/ui/Input";
-import BarangaySelect from "@/components/ui/BarangaySelect";
+import BarangaySelect, { CEBU_CITY_BARANGAYS } from "@/components/ui/BarangaySelect";
 import LocationPinPicker from "@/components/ui/LocationPinPicker";
 import PhotoPreviewGrid from "@/components/ui/PhotoPreviewGrid";
 import Button from "@/components/ui/Button";
 import { useAuth } from "@/components/AuthProvider";
 import { isFirebaseConfigured } from "@/lib/firebase";
+import {
+  isValidAlphaName,
+  isValidContactDigits,
+  sanitizeAlphaName,
+  sanitizeContactDigits,
+} from "@/lib/auth";
 import { submitWebReport } from "@/lib/liveData";
 import { isCloudinaryConfigured, uploadPhoto } from "@/lib/cloudinary";
 import { validateReportEvidence } from "@/lib/aiMatcher";
@@ -118,9 +124,23 @@ export default function ReportFoundPage() {
         );
         return;
       }
-      const digits = formData.contactNumber.replace(/\D/g, "");
-      if (digits.length < 10) {
-        setError("Please enter a valid 10–11 digit Philippine mobile/contact number.");
+      if (
+        !isValidAlphaName(formData.reporterLastName) ||
+        !isValidAlphaName(formData.reporterFirstName) ||
+        (formData.reporterMiddleName.trim() && !isValidAlphaName(formData.reporterMiddleName))
+      ) {
+        setError("Guest reporter name fields must contain alphabetical letters only.");
+        return;
+      }
+      if (!isValidContactDigits(formData.contactNumber)) {
+        setError("Contact number must contain digits only (up to 13 digits).");
+        return;
+      }
+      const matchedReporterBrgy = CEBU_CITY_BARANGAYS.find(
+        (b) => b.toLowerCase() === formData.reporterBarangay.trim().toLowerCase()
+      );
+      if (!matchedReporterBrgy) {
+        setError("Please select your barangay from the Cebu City autofill suggestions.");
         return;
       }
       if (!privacyConsent) {
@@ -129,6 +149,14 @@ export default function ReportFoundPage() {
         );
         return;
       }
+    }
+
+    const matchedSightingBrgy = CEBU_CITY_BARANGAYS.find(
+      (b) => b.toLowerCase() === formData.barangay.trim().toLowerCase()
+    );
+    if (!matchedSightingBrgy) {
+      setError("Please select the Location Found barangay from the Cebu City autofill suggestions.");
+      return;
     }
 
     const fullName = getFullName();
@@ -430,7 +458,10 @@ export default function ReportFoundPage() {
                     <Input
                       value={formData.reporterLastName}
                       onChange={(e) =>
-                        setFormData({ ...formData, reporterLastName: e.target.value })
+                        setFormData({
+                          ...formData,
+                          reporterLastName: sanitizeAlphaName(e.target.value),
+                        })
                       }
                       placeholder="Ex. Dela Cruz"
                       required
@@ -440,7 +471,10 @@ export default function ReportFoundPage() {
                     <Input
                       value={formData.reporterFirstName}
                       onChange={(e) =>
-                        setFormData({ ...formData, reporterFirstName: e.target.value })
+                        setFormData({
+                          ...formData,
+                          reporterFirstName: sanitizeAlphaName(e.target.value),
+                        })
                       }
                       placeholder="Ex. Juan"
                       required
@@ -450,7 +484,10 @@ export default function ReportFoundPage() {
                     <Input
                       value={formData.reporterMiddleName}
                       onChange={(e) =>
-                        setFormData({ ...formData, reporterMiddleName: e.target.value })
+                        setFormData({
+                          ...formData,
+                          reporterMiddleName: sanitizeAlphaName(e.target.value),
+                        })
                       }
                       placeholder="Ex. Santos"
                     />
@@ -459,11 +496,17 @@ export default function ReportFoundPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <Field label="Active contact number">
                     <Input
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={13}
                       value={formData.contactNumber}
                       onChange={(e) =>
-                        setFormData({ ...formData, contactNumber: e.target.value })
+                        setFormData({
+                          ...formData,
+                          contactNumber: sanitizeContactDigits(e.target.value),
+                        })
                       }
-                      placeholder="09XX-XXX-XXXX"
+                      placeholder="Up to 13 digits (e.g. 09171234567)"
                       required
                     />
                   </Field>
@@ -474,6 +517,9 @@ export default function ReportFoundPage() {
                       required
                       onChange={(val) =>
                         setFormData((prev) => ({ ...prev, reporterBarangay: val }))
+                      }
+                      onSelect={(selectedBrgy) =>
+                        setFormData((prev) => ({ ...prev, reporterBarangay: selectedBrgy }))
                       }
                     />
                   </Field>

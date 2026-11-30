@@ -16,6 +16,7 @@ import { submitWebReport } from "@/lib/liveData";
 import { isCloudinaryConfigured, uploadPhoto } from "@/lib/cloudinary";
 import { validateReportEvidence } from "@/lib/aiMatcher";
 import { CEBU_CITY_CENTER, getBarangayCoords } from "@/lib/geo";
+import { sanitizeContactDigits } from "@/lib/auth";
 
 const BODY_BUILDS = ["Slim", "Average", "Athletic", "Heavy"];
 
@@ -420,9 +421,14 @@ export default function ReportMissingPage() {
               </Field>
               <Field label="Contact number">
                 <Input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={13}
                   value={formData.contactNumber}
-                  onChange={(e) => setFormData({ ...formData, contactNumber: e.target.value })}
-                  placeholder="09XX-XXX-XXXX"
+                  onChange={(e) =>
+                    setFormData({ ...formData, contactNumber: sanitizeContactDigits(e.target.value) })
+                  }
+                  placeholder="Up to 13 digits (e.g. 09171234567)"
                   required
                 />
               </Field>

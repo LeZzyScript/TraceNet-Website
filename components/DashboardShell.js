@@ -77,12 +77,12 @@ export default function DashboardShell({ children }) {
 
   return (
     <div className="min-h-screen flex bg-paper pb-16 md:pb-0">
-      <aside className="hidden md:flex w-64 flex-col bg-navy-950 text-white/80 shrink-0">
-        <Link href="/" className="flex items-center gap-2.5 px-6 h-[72px] border-b border-white/10">
+      <aside className="hidden md:flex md:fixed md:inset-y-0 md:left-0 md:z-20 w-64 h-screen flex-col bg-navy-950 text-white/80 shrink-0">
+        <Link href="/" className="flex items-center gap-2.5 px-6 h-[72px] border-b border-white/10 shrink-0">
           <Image src="/logo-icon.png" alt="TraceNet" width={30} height={30} className="rounded-[8px]" />
           <span className="font-head font-extrabold text-white text-base">TraceNet</span>
         </Link>
-        <nav className="flex-1 px-4 py-6 space-y-1">
+        <nav className="flex-1 px-4 py-6 space-y-1 overflow-y-auto">
           {nav.map((item) => {
             const active = pathname === item.href;
             const locked = item.requiresAuth && !isSignedIn;
@@ -130,7 +130,7 @@ export default function DashboardShell({ children }) {
             </div>
           )}
         </nav>
-        <div className="px-6 py-5 border-t border-white/10">
+        <div className="px-6 py-5 border-t border-white/10 shrink-0">
           <div className="text-xs text-white/40 mb-3">
             {displayName}
             <br />
@@ -158,7 +158,7 @@ export default function DashboardShell({ children }) {
       {drawerOpen && (
         <div className="fixed inset-0 z-50 md:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs"
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-sm"
             onClick={() => setDrawerOpen(false)}
           />
           <aside className="relative w-64 max-w-[80vw] bg-navy-950 text-white flex flex-col z-10 shadow-2xl">
@@ -242,7 +242,7 @@ export default function DashboardShell({ children }) {
         </div>
       )}
 
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 md:pl-64">
         <header className="h-[72px] px-5 md:px-10 border-b border-line bg-white sticky top-0 z-10 flex items-center">
           <div className="w-full max-w-5xl mx-auto flex items-center justify-between">
             <div className="flex items-center gap-2.5 md:hidden">

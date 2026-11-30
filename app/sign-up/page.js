@@ -5,12 +5,16 @@ import { useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
 import { Field, Input, Select } from "@/components/ui/Input";
-import BarangaySelect from "@/components/ui/BarangaySelect";
+import BarangaySelect, { CEBU_CITY_BARANGAYS } from "@/components/ui/BarangaySelect";
 import Button from "@/components/ui/Button";
 import { isFirebaseConfigured } from "@/lib/firebase";
 import {
   friendlyAuthError,
+  isValidAlphaName,
+  isValidContactDigits,
   registerCitizen,
+  sanitizeAlphaName,
+  sanitizeContactDigits,
   validateStrongPassword,
 } from "@/lib/auth";
 
@@ -31,8 +35,23 @@ export default function SignUpPage() {
   async function handleCreateAccount(e) {
     e.preventDefault();
     setError("");
-    if (!name.trim() || !email.trim() || !contactNumber.trim() || !password) {
-      setError("Please fill in all required fields.");
+    if (!name.trim() || !email.trim() || !contactNumber.trim() || !barangay.trim() || !password) {
+      setError("Please fill in all required fields, including your barangay.");
+      return;
+    }
+    if (!isValidAlphaName(name)) {
+      setError("Full name must contain alphabetical letters only.");
+      return;
+    }
+    if (!isValidContactDigits(contactNumber)) {
+      setError("Contact number must contain digits only (up to 13 digits).");
+      return;
+    }
+    const matchedBrgy = CEBU_CITY_BARANGAYS.find(
+      (b) => b.toLowerCase() === barangay.trim().toLowerCase()
+    );
+    if (!matchedBrgy) {
+      setError("Please select a valid Cebu City barangay from the autofill suggestions.");
       return;
     }
     if (!passwordCheck.valid) {
@@ -54,10 +73,10 @@ export default function SignUpPage() {
       setSubmitting(true);
       try {
         await registerCitizen({
-          name,
+          name: name.trim(),
           email,
           contactNumber,
-          barangay,
+          barangay: matchedBrgy,
           password,
         });
         router.push("/dashboard");
@@ -86,10 +105,10 @@ export default function SignUpPage() {
         <form onSubmit={handleCreateAccount} className="bg-white border border-line rounded-lg shadow-card p-8">
           <Field label="Full name">
             <Input
-              placeholder="Enter your full name"
+              placeholder="Enter your full name (letters only)"
               autoComplete="name"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => setName(sanitizeAlphaName(e.target.value))}
             />
           </Field>
           <Field label="Email address">
@@ -103,14 +122,21 @@ export default function SignUpPage() {
           </Field>
           <Field label="Contact number">
             <Input
-              placeholder="09XX-XXX-XXXX"
+              type="tel"
+              inputMode="numeric"
+              maxLength={13}
+              placeholder="Up to 13 digits (e.g. 09171234567 or 639171234567)"
               autoComplete="tel"
               value={contactNumber}
-              onChange={(e) => setContactNumber(e.target.value)}
+              onChange={(e) => setContactNumber(sanitizeContactDigits(e.target.value))}
             />
           </Field>
           <Field label="Barangay of residence">
-            <BarangaySelect onChange={setBarangay} />
+            <BarangaySelect
+              value={barangay}
+              placeholder="Start typing a barangay..."
+              onChange={setBarangay}
+            />
           </Field>
           <Field label="Role">
             <Select defaultValue="citizen" disabled>
