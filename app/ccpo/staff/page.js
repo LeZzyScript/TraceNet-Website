@@ -5,6 +5,8 @@ import CCPOShell from "@/components/CCPOShell";
 import { useAuth } from "@/components/AuthProvider";
 import { createCcpoOfficerAccount, friendlyAuthError } from "@/lib/auth";
 import { formatStation } from "@/lib/ccpoStations";
+import { NameFields, ContactInput } from "@/components/ui/PersonFields";
+import { EMPTY_NAME, composeFullName, nameParts, validateContact, validateNameParts } from "@/lib/validation";
 import {
   deleteCcpoOfficerAccount,
   subscribeCcpoStaff,
@@ -19,7 +21,7 @@ export default function CCPOStationStaffPage() {
 
   const [officers, setOfficers] = useState([]);
   const [form, setForm] = useState({
-    name: "",
+    ...EMPTY_NAME,
     email: "",
     password: "",
     rank: "Police Corporal",
@@ -56,8 +58,18 @@ export default function CCPOStationStaffPage() {
     e.preventDefault();
     if (!isCcpoAdmin || !assignedStation) return;
     setError("");
-    if (!form.name.trim() || !form.email.trim() || form.password.length < 6) {
-      setError("Provide full name, email/username, and a password of at least 6 characters.");
+    const nameError = validateNameParts(form, { label: "Officer's" });
+    if (nameError) {
+      setError(nameError);
+      return;
+    }
+    const contactError = validateContact(form.contactNumber, { required: false });
+    if (contactError) {
+      setError(contactError);
+      return;
+    }
+    if (!form.email.trim() || form.password.length < 6) {
+      setError("Provide a username or email and a password of at least 6 characters.");
       return;
     }
     setBusy(true);
@@ -69,14 +81,14 @@ export default function CCPOStationStaffPage() {
         createdByName: actor?.name,
       });
       setForm({
-        name: "",
+        ...EMPTY_NAME,
         email: "",
         password: "",
         rank: "Police Corporal",
         badgeNumber: "",
         contactNumber: "",
       });
-      showToast(`Created officer account for ${form.name.trim()} (${assignedStation}).`);
+      showToast(`Created officer account for ${composeFullName(form)} (${stationShort}).`);
     } catch (err) {
       setError(friendlyAuthError(err));
     } finally {
@@ -88,12 +100,24 @@ export default function CCPOStationStaffPage() {
     e.preventDefault();
     if (!isCcpoAdmin || !editing?.uid) return;
     setError("");
+    const nameError = validateNameParts(editing, { label: "Officer's" });
+    if (nameError) {
+      setError(nameError);
+      return;
+    }
+    const contactError = validateContact(editing.contactNumber, { required: false });
+    if (contactError) {
+      setError(contactError);
+      return;
+    }
     setBusy(true);
     try {
       await updateCcpoOfficerAccount(
         editing.uid,
         {
-          name: editing.name.trim(),
+          firstName: editing.firstName,
+          middleName: editing.middleName,
+          lastName: editing.lastName,
           rank: editing.rank.trim(),
           badgeNumber: editing.badgeNumber.trim(),
           contactNumber: editing.contactNumber.trim(),
@@ -101,10 +125,10 @@ export default function CCPOStationStaffPage() {
         },
         actor
       );
-      showToast(`Updated account for ${editing.name.trim()}.`);
+      showToast(`Updated account for ${composeFullName(editing)}.`);
       setEditing(null);
-    } catch {
-      setError("Could not update officer account.");
+    } catch (err) {
+      setError(friendlyAuthError(err) || "Could not update officer account.");
     } finally {
       setBusy(false);
     }
@@ -155,7 +179,7 @@ export default function CCPOStationStaffPage() {
             <div>
               <h2 className="text-sm font-extrabold text-[#0B2240]">
                 {editing
-                  ? `Edit Officer — ${editing.name}`
+                  ? `Edit Officer — ${composeFullName(editing)}`
                   : `Create Officer Account (${stationShort})`}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -171,17 +195,14 @@ export default function CCPOStationStaffPage() {
 
             {editing ? (
               <form onSubmit={handleSaveEdit} className="space-y-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Full Name</label>
-                  <input
-                    type="text"
-                    value={editing.name}
-                    onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
-                    required
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-3">
+                <NameFields
+                  idPrefix="officer-edit"
+                  variant="portal"
+                  stacked
+                  value={editing}
+                  onChange={(parts) => setEditing((prev) => ({ ...prev, ...parts }))}
+                />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">Rank</label>
                     <input
@@ -203,18 +224,14 @@ export default function CCPOStationStaffPage() {
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Contact Number
-                    </label>
-                    <input
-                      type="text"
-                      value={editing.contactNumber}
-                      onChange={(e) => setEditing({ ...editing, contactNumber: e.target.value })}
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
-                    />
-                  </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <ContactInput
+                    id="officer-edit-contact"
+                    label="Contact Number"
+                    variant="portal"
+                    value={editing.contactNumber}
+                    onChange={(v) => setEditing((prev) => ({ ...prev, contactNumber: v }))}
+                  />
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">Status</label>
                     <select
@@ -246,17 +263,13 @@ export default function CCPOStationStaffPage() {
               </form>
             ) : (
               <form onSubmit={handleCreateOfficer} className="space-y-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Full Name</label>
-                  <input
-                    type="text"
-                    value={form.name}
-                    onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    placeholder="Ex. PCpl. Marco Villamor"
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
-                    required
-                  />
-                </div>
+                <NameFields
+                  idPrefix="officer-new"
+                  variant="portal"
+                  stacked
+                  value={form}
+                  onChange={(parts) => setForm((prev) => ({ ...prev, ...parts }))}
+                />
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Username or Official Email
@@ -283,7 +296,7 @@ export default function CCPOStationStaffPage() {
                     required
                   />
                 </div>
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">Rank</label>
                     <input
@@ -303,16 +316,13 @@ export default function CCPOStationStaffPage() {
                       className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
                     />
                   </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">Contact</label>
-                    <input
-                      type="text"
-                      value={form.contactNumber}
-                      onChange={(e) => setForm({ ...form, contactNumber: e.target.value })}
-                      placeholder="Ex. 0917-123-4567"
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
-                    />
-                  </div>
+                  <ContactInput
+                    id="officer-new-contact"
+                    label="Contact"
+                    variant="portal"
+                    value={form.contactNumber}
+                    onChange={(v) => setForm((prev) => ({ ...prev, contactNumber: v }))}
+                  />
                 </div>
                 <button
                   type="submit"
@@ -384,7 +394,7 @@ export default function CCPOStationStaffPage() {
                             onClick={() =>
                               setEditing({
                                 uid: member.uid,
-                                name: member.name || "",
+                                ...nameParts(member),
                                 rank: member.rank || "Police Officer",
                                 badgeNumber: member.badgeNumber || "",
                                 contactNumber: member.contactNumber || "",

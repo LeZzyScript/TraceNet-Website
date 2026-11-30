@@ -22,6 +22,8 @@ import {
   updateBarangayStaffAccount,
 } from "@/lib/liveData";
 import { barangayMetrics, toBarangayRow } from "@/lib/reportMapper";
+import { NameFields, ContactInput } from "@/components/ui/PersonFields";
+import { EMPTY_NAME, composeFullName, nameParts, validateContact, validateNameParts } from "@/lib/validation";
 
 function Avatar({ photoUrl, initials, className }) {
   if (photoUrl) {
@@ -118,7 +120,7 @@ export default function BarangayWorkspace({ mode = "worker" }) {
 
   const [staffList, setStaffList] = useState([]);
   const [staffForm, setStaffForm] = useState({
-    name: "",
+    ...EMPTY_NAME,
     email: "",
     password: "",
     position: "Barangay Desk Officer",
@@ -386,8 +388,18 @@ export default function BarangayWorkspace({ mode = "worker" }) {
     e.preventDefault();
     if (!isAdminPortal || !isBarangayAdmin || !assignedBarangay) return;
     setStaffError("");
-    if (!staffForm.name.trim() || !staffForm.email.trim() || staffForm.password.length < 6) {
-      setStaffError("Provide full name, username or email, and a password of at least 6 characters.");
+    const nameError = validateNameParts(staffForm, { label: "Worker's" });
+    if (nameError) {
+      setStaffError(nameError);
+      return;
+    }
+    const contactError = validateContact(staffForm.contactNumber, { required: false });
+    if (contactError) {
+      setStaffError(contactError);
+      return;
+    }
+    if (!staffForm.email.trim() || staffForm.password.length < 6) {
+      setStaffError("Provide a username or email and a password of at least 6 characters.");
       return;
     }
     setBusy(true);
@@ -399,7 +411,7 @@ export default function BarangayWorkspace({ mode = "worker" }) {
         createdByName: actor?.name,
       });
       setStaffForm({
-        name: "",
+        ...EMPTY_NAME,
         email: "",
         password: "",
         position: "Barangay Desk Officer",
@@ -419,22 +431,34 @@ export default function BarangayWorkspace({ mode = "worker" }) {
     e.preventDefault();
     if (!isAdminPortal || !isBarangayAdmin || !editingStaff?.uid) return;
     setStaffError("");
+    const nameError = validateNameParts(editingStaff, { label: "Worker's" });
+    if (nameError) {
+      setStaffError(nameError);
+      return;
+    }
+    const contactError = validateContact(editingStaff.contactNumber, { required: false });
+    if (contactError) {
+      setStaffError(contactError);
+      return;
+    }
     setBusy(true);
     try {
       await updateBarangayStaffAccount(
         editingStaff.uid,
         {
-          name: editingStaff.name.trim(),
+          firstName: editingStaff.firstName,
+          middleName: editingStaff.middleName,
+          lastName: editingStaff.lastName,
           position: editingStaff.position.trim(),
           contactNumber: editingStaff.contactNumber.trim(),
           status: editingStaff.status,
         },
         actor
       );
-      showNotification(`Updated account for ${editingStaff.name.trim()}.`);
+      showNotification(`Updated account for ${composeFullName(editingStaff)}.`);
       setEditingStaff(null);
-    } catch {
-      setStaffError("Could not update staff account.");
+    } catch (err) {
+      setStaffError(friendlyAuthError(err) || "Could not update staff account.");
     } finally {
       setBusy(false);
     }
@@ -1436,7 +1460,7 @@ export default function BarangayWorkspace({ mode = "worker" }) {
             <div>
               <h2 className="text-sm font-extrabold text-[#0B2240]">
                 {editingStaff
-                  ? `Edit Worker — ${editingStaff.name}`
+                  ? `Edit Worker — ${composeFullName(editingStaff)}`
                   : `Create ${brgyLabel} Worker Account`}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -1453,16 +1477,13 @@ export default function BarangayWorkspace({ mode = "worker" }) {
 
             {editingStaff ? (
               <form onSubmit={handleSaveStaffEdit} className="space-y-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Full Name</label>
-                  <input
-                    type="text"
-                    value={editingStaff.name}
-                    onChange={(e) => setEditingStaff({ ...editingStaff, name: e.target.value })}
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
-                    required
-                  />
-                </div>
+                <NameFields
+                  idPrefix="staff-edit"
+                  variant="portal"
+                  stacked
+                  value={editingStaff}
+                  onChange={(parts) => setEditingStaff((prev) => ({ ...prev, ...parts }))}
+                />
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Position</label>
                   <input
@@ -1472,19 +1493,13 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                     className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Contact Number
-                  </label>
-                  <input
-                    type="text"
-                    value={editingStaff.contactNumber}
-                    onChange={(e) =>
-                      setEditingStaff({ ...editingStaff, contactNumber: e.target.value })
-                    }
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
-                  />
-                </div>
+                <ContactInput
+                  id="staff-edit-contact"
+                  label="Contact Number"
+                  variant="portal"
+                  value={editingStaff.contactNumber}
+                  onChange={(v) => setEditingStaff((prev) => ({ ...prev, contactNumber: v }))}
+                />
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Status</label>
                   <select
@@ -1515,17 +1530,13 @@ export default function BarangayWorkspace({ mode = "worker" }) {
               </form>
             ) : (
               <form onSubmit={handleCreateStaff} className="space-y-3">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Full Name</label>
-                  <input
-                    type="text"
-                    value={staffForm.name}
-                    onChange={(e) => setStaffForm({ ...staffForm, name: e.target.value })}
-                    placeholder="Ex. Kagawad Elena Reyes"
-                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
-                    required
-                  />
-                </div>
+                <NameFields
+                  idPrefix="staff-new"
+                  variant="portal"
+                  stacked
+                  value={staffForm}
+                  onChange={(parts) => setStaffForm((prev) => ({ ...prev, ...parts }))}
+                />
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Username or Official Email
@@ -1552,7 +1563,7 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                     required
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">Position</label>
                     <input
@@ -1562,20 +1573,13 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                       className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
                     />
                   </div>
-                  <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">
-                      Contact Number
-                    </label>
-                    <input
-                      type="text"
-                      value={staffForm.contactNumber}
-                      onChange={(e) =>
-                        setStaffForm({ ...staffForm, contactNumber: e.target.value })
-                      }
-                      placeholder="Ex. 0917-123-4567"
-                      className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
-                    />
-                  </div>
+                  <ContactInput
+                    id="staff-new-contact"
+                    label="Contact Number"
+                    variant="portal"
+                    value={staffForm.contactNumber}
+                    onChange={(v) => setStaffForm((prev) => ({ ...prev, contactNumber: v }))}
+                  />
                 </div>
                 <button
                   type="submit"
@@ -1646,7 +1650,7 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                             onClick={() =>
                               setEditingStaff({
                                 uid: member.uid,
-                                name: member.name || "",
+                                ...nameParts(member),
                                 position: member.position || "Barangay Desk Officer",
                                 contactNumber: member.contactNumber || "",
                                 status: isSuspended ? "suspended" : "active",

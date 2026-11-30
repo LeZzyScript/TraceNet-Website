@@ -394,7 +394,7 @@ function CaseStatusInner() {
               ))}
             </div>
           )}
-          <div className="grid grid-cols-2 gap-2 text-xs text-ink-600">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-ink-600">
             {liveReport.height && (
               <div><strong className="text-navy-900">Height:</strong> {liveReport.height} cm</div>
             )}
@@ -443,7 +443,7 @@ function CaseStatusInner() {
 
       {isOwner && !isClosed && (
         <div className="space-y-2.5">
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
               type="button"
               onClick={openEdit}

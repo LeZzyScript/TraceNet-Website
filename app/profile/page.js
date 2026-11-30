@@ -4,6 +4,14 @@ import { useEffect, useState } from "react";
 import DashboardShell from "@/components/DashboardShell";
 import { Card, SectionLabel } from "@/components/ui/Card";
 import { Field, Input } from "@/components/ui/Input";
+import { NameFields, ContactInput } from "@/components/ui/PersonFields";
+import {
+  EMPTY_NAME,
+  composeFullName,
+  nameParts as profileNameParts,
+  validateContact,
+  validateNameParts,
+} from "@/lib/validation";
 import BarangaySelect from "@/components/ui/BarangaySelect";
 import Button from "@/components/ui/Button";
 import { useAuth } from "@/components/AuthProvider";
@@ -49,7 +57,8 @@ export default function CitizenProfilePage() {
   const { user, profile } = useAuth();
   const isSignedIn = Boolean(user && !user.isAnonymous);
 
-  const [name, setName] = useState("");
+  const [nameParts, setNameParts] = useState({ ...EMPTY_NAME });
+  const name = composeFullName(nameParts);
   const [email, setEmail] = useState("");
   const [contactNumber, setContactNumber] = useState("");
   const [barangay, setBarangay] = useState("");
@@ -75,7 +84,8 @@ export default function CitizenProfilePage() {
   const [verifyNotice, setVerifyNotice] = useState("");
 
   useEffect(() => {
-    setName(profile?.name || user?.displayName || "");
+    const hasProfileName = profile?.firstName || profile?.lastName || profile?.name;
+    setNameParts(profileNameParts(hasProfileName ? profile : { name: user?.displayName || "" }));
     setEmail(user?.email || profile?.email || "");
     setContactNumber(profile?.contactNumber || "");
     setBarangay(profile?.barangay || "");
@@ -100,8 +110,14 @@ export default function CitizenProfilePage() {
     if (!isSignedIn || !user?.uid) return;
     setProfileError("");
     setSavedToast("");
-    if (!name.trim()) {
-      setProfileError("Please enter your full name.");
+    const nameError = validateNameParts(nameParts);
+    if (nameError) {
+      setProfileError(nameError);
+      return;
+    }
+    const contactError = validateContact(contactNumber, { required: false });
+    if (contactError) {
+      setProfileError(contactError);
       return;
     }
     setConfirmProfileOpen(true);
@@ -114,7 +130,7 @@ export default function CitizenProfilePage() {
     setSaving(true);
     try {
       await updateCitizenProfile(user.uid, {
-        name,
+        ...nameParts,
         contactNumber,
         barangay,
         prefs,
@@ -277,13 +293,7 @@ export default function CitizenProfilePage() {
               <Card className="p-6">
                 <SectionLabel>Personal &amp; Contact Details</SectionLabel>
                 <form onSubmit={handleSave} className="space-y-3">
-                  <Field label="Full Name">
-                    <Input
-                      value={name}
-                      placeholder="Enter your full name"
-                      onChange={(e) => setName(e.target.value)}
-                    />
-                  </Field>
+                  <NameFields idPrefix="profile" value={nameParts} onChange={setNameParts} stacked />
                   <Field label="Email Address (Account Login)">
                     <Input
                       type="email"
@@ -292,13 +302,12 @@ export default function CitizenProfilePage() {
                       className="bg-slate-50 text-ink-500 cursor-not-allowed"
                     />
                   </Field>
-                  <Field label="Mobile Contact Number">
-                    <Input
-                      value={contactNumber}
-                      placeholder="Enter your mobile number"
-                      onChange={(e) => setContactNumber(e.target.value)}
-                    />
-                  </Field>
+                  <ContactInput
+                    id="profile-contact"
+                    label="Mobile Contact Number"
+                    value={contactNumber}
+                    onChange={setContactNumber}
+                  />
                   <Field label="Home Barangay (Cebu City)">
                     <BarangaySelect
                       key={profile?.barangay || "empty"}
@@ -512,8 +521,8 @@ export default function CitizenProfilePage() {
             </div>
             <div className="rounded-lg border border-line bg-paper p-3.5 space-y-2 text-xs">
               <div className="flex justify-between gap-2">
-                <span className="text-ink-400">Full Name</span>
-                <span className="font-bold text-navy-900">{name.trim()}</span>
+                <span className="text-ink-400">Name</span>
+                <span className="font-bold text-navy-900 text-right">{name}</span>
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-ink-400">Contact Number</span>

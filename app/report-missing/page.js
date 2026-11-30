@@ -16,7 +16,13 @@ import { submitWebReport } from "@/lib/liveData";
 import { isCloudinaryConfigured, uploadPhoto } from "@/lib/cloudinary";
 import { validateReportEvidence } from "@/lib/aiMatcher";
 import { CEBU_CITY_CENTER, getBarangayCoords } from "@/lib/geo";
-import { sanitizeContactDigits } from "@/lib/auth";
+import { NameFields, ContactInput } from "@/components/ui/PersonFields";
+import {
+  composeFullName,
+  nameParts as profileNameParts,
+  validateContact,
+  validateNameParts,
+} from "@/lib/validation";
 
 const BODY_BUILDS = ["Slim", "Average", "Athletic", "Heavy"];
 
@@ -37,7 +43,9 @@ const EMPTY_FORM = {
   dateMissing: "",
   timeMissing: "",
   circumstances: "",
-  reporterName: "",
+  reporterFirstName: "",
+  reporterMiddleName: "",
+  reporterLastName: "",
   relationship: "",
   contactNumber: "",
   barangay: "",
@@ -57,9 +65,13 @@ export default function ReportMissingPage() {
     if (prefilled || (!user && !profile)) return;
     const profBrgy = profile?.barangay || "";
     const coords = profBrgy ? getBarangayCoords(profBrgy) : null;
+    const hasProfileName = profile?.firstName || profile?.lastName || profile?.name;
+    const reporter = profileNameParts(hasProfileName ? profile : { name: user?.displayName || "" });
     setFormData((prev) => ({
       ...prev,
-      reporterName: prev.reporterName || profile?.name || user?.displayName || "",
+      reporterFirstName: prev.reporterFirstName || reporter.firstName,
+      reporterMiddleName: prev.reporterMiddleName || reporter.middleName,
+      reporterLastName: prev.reporterLastName || reporter.lastName,
       contactNumber: prev.contactNumber || profile?.contactNumber || "",
       barangay: prev.barangay || profBrgy,
       lastSeenLocation:
@@ -82,10 +94,15 @@ export default function ReportMissingPage() {
   const needsSignIn = !authLoading && (!user || user.isAnonymous);
 
   function getFullName() {
-    return [formData.firstName, formData.middleName, formData.lastName]
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .join(" ");
+    return composeFullName(formData);
+  }
+
+  function getReporterParts() {
+    return {
+      firstName: formData.reporterFirstName,
+      middleName: formData.reporterMiddleName,
+      lastName: formData.reporterLastName,
+    };
   }
 
   function handleReviewSubmit(e) {
@@ -98,6 +115,21 @@ export default function ReportMissingPage() {
     }
     if (!user || user.isAnonymous) {
       setError("Please sign in with a citizen account to submit a missing person report.");
+      return;
+    }
+    const personError = validateNameParts(formData, { label: "Missing person's" });
+    if (personError) {
+      setError(personError);
+      return;
+    }
+    const reporterError = validateNameParts(getReporterParts(), { label: "Your" });
+    if (reporterError) {
+      setError(reporterError);
+      return;
+    }
+    const contactError = validateContact(formData.contactNumber);
+    if (contactError) {
+      setError(contactError);
       return;
     }
     if (!formData.barangay.trim()) {
@@ -154,7 +186,10 @@ export default function ReportMissingPage() {
           description: formData.clothingDescription.trim(),
           photoUrl: photoUrls[0] || null,
           photoUrls,
-          reporterName: formData.reporterName.trim(),
+          reporterName: composeFullName(getReporterParts()),
+          reporterFirstName: formData.reporterFirstName.trim(),
+          reporterMiddleName: formData.reporterMiddleName.trim(),
+          reporterLastName: formData.reporterLastName.trim(),
           contactNumber: formData.contactNumber.trim(),
           relationship: formData.relationship.trim(),
           eventDate: formData.dateMissing || null,
@@ -171,7 +206,9 @@ export default function ReportMissingPage() {
     } catch (err) {
       setConfirmOpen(false);
       setError(
-        err?.code === "permission-denied"
+        err?.code === "tracenet/invalid-input"
+          ? err.message
+          : err?.code === "permission-denied"
           ? "Submission was blocked by the database rules. Please contact support."
           : "Could not submit your report. Please check your connection and try again."
       );
@@ -218,31 +255,11 @@ export default function ReportMissingPage() {
               <PhotoPreviewGrid files={photoFiles} onRemove={handleRemovePhoto} />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <Field label="Last name">
-                <Input
-                  value={formData.lastName}
-                  onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
-                  placeholder="Ex. Santos"
-                  required
-                />
-              </Field>
-              <Field label="First name">
-                <Input
-                  value={formData.firstName}
-                  onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
-                  placeholder="Ex. Maria"
-                  required
-                />
-              </Field>
-              <Field label="Middle name (optional)">
-                <Input
-                  value={formData.middleName}
-                  onChange={(e) => setFormData({ ...formData, middleName: e.target.value })}
-                  placeholder="Ex. Reyes"
-                />
-              </Field>
-            </div>
+            <NameFields
+              idPrefix="missing"
+              value={formData}
+              onChange={(parts) => setFormData((f) => ({ ...f, ...parts }))}
+            />
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <Field label="Age">
@@ -402,14 +419,18 @@ export default function ReportMissingPage() {
 
           <Card className="p-6">
             <SectionLabel>Your contact information (Step 3 of 3)</SectionLabel>
-            <Field label="Your name">
-              <Input
-                value={formData.reporterName}
-                onChange={(e) => setFormData({ ...formData, reporterName: e.target.value })}
-                placeholder="Enter your full name"
-                required
-              />
-            </Field>
+            <NameFields
+              idPrefix="reporter"
+              value={getReporterParts()}
+              onChange={(parts) =>
+                setFormData((f) => ({
+                  ...f,
+                  reporterFirstName: parts.firstName,
+                  reporterMiddleName: parts.middleName,
+                  reporterLastName: parts.lastName,
+                }))
+              }
+            />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field label="Relationship to missing person">
                 <Input
@@ -419,19 +440,13 @@ export default function ReportMissingPage() {
                   required
                 />
               </Field>
-              <Field label="Contact number">
-                <Input
-                  type="tel"
-                  inputMode="numeric"
-                  maxLength={13}
-                  value={formData.contactNumber}
-                  onChange={(e) =>
-                    setFormData({ ...formData, contactNumber: sanitizeContactDigits(e.target.value) })
-                  }
-                  placeholder="Up to 13 digits (e.g. 09171234567)"
-                  required
-                />
-              </Field>
+              <ContactInput
+                id="reporter-contact"
+                label="Contact number"
+                required
+                value={formData.contactNumber}
+                onChange={(v) => setFormData((f) => ({ ...f, contactNumber: v }))}
+              />
             </div>
             <Field label="Barangay of jurisdiction">
               <BarangaySelect
@@ -516,7 +531,7 @@ export default function ReportMissingPage() {
               <div className="flex justify-between gap-2 pt-1.5 border-t border-dashed border-line">
                 <span className="text-ink-400">Reporter</span>
                 <span className="font-bold text-navy-900 text-right">
-                  {formData.reporterName} ({formData.contactNumber})
+                  {composeFullName(getReporterParts())} ({formData.contactNumber})
                 </span>
               </div>
             </div>

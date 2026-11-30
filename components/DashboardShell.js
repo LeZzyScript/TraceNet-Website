@@ -78,10 +78,10 @@ export default function DashboardShell({ children }) {
   return (
     <div className="min-h-screen flex bg-paper pb-16 md:pb-0">
       <aside className="hidden md:flex md:fixed md:inset-y-0 md:left-0 md:z-20 w-64 h-screen flex-col bg-navy-950 text-white/80 shrink-0">
-        <Link href="/" className="flex items-center gap-2.5 px-6 h-[72px] border-b border-white/10 shrink-0">
+        <div className="flex items-center gap-2.5 px-6 h-[72px] border-b border-white/10 shrink-0" aria-label="TraceNet">
           <Image src="/logo-icon.png" alt="TraceNet" width={30} height={30} className="rounded-[8px]" />
           <span className="font-head font-extrabold text-white text-base">TraceNet</span>
-        </Link>
+        </div>
         <nav className="flex-1 px-4 py-6 space-y-1 overflow-y-auto">
           {nav.map((item) => {
             const active = pathname === item.href;
@@ -163,14 +163,10 @@ export default function DashboardShell({ children }) {
           />
           <aside className="relative w-64 max-w-[80vw] bg-navy-950 text-white flex flex-col z-10 shadow-2xl">
             <div className="flex items-center justify-between px-5 h-16 border-b border-white/10">
-              <Link
-                href="/"
-                onClick={() => setDrawerOpen(false)}
-                className="flex items-center gap-2.5"
-              >
+              <div className="flex items-center gap-2.5" aria-label="TraceNet">
                 <Image src="/logo-icon.png" alt="TraceNet" width={28} height={28} className="rounded-[8px]" />
                 <span className="font-head font-extrabold text-white text-base">TraceNet</span>
-              </Link>
+              </div>
               <button
                 type="button"
                 onClick={() => setDrawerOpen(false)}
@@ -254,10 +250,10 @@ export default function DashboardShell({ children }) {
               >
                 ☰
               </button>
-              <Link href="/" className="flex items-center gap-2">
+              <div className="flex items-center gap-2" aria-label="TraceNet">
                 <Image src="/logo-icon.png" alt="TraceNet" width={28} height={28} className="rounded-[8px]" />
                 <span className="font-head font-extrabold text-navy-900">TraceNet</span>
-              </Link>
+              </div>
             </div>
             <div className="hidden md:block font-head font-bold text-navy-900">
               {isSignedIn ? `Welcome back, ${firstName}` : "TraceNet Citizen Portal"}

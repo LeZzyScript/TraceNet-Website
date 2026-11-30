@@ -2,14 +2,16 @@
 
 import { useState } from "react";
 import AdminShell from "@/components/AdminShell";
+import { NameFields } from "@/components/ui/PersonFields";
+import { composeFullName, nameParts, validateNameParts } from "@/lib/validation";
 
 const initialUsers = [
   { id: 1, initials: "JD", name: "Juan dela Cruz", email: "juan@email.com", role: "Citizen", status: "Active", joined: "Jun 15" },
-  { id: 2, initials: "MR", name: "Ofcr. Maria Reyes", email: "m.reyes@ccpo.gov", role: "CCPO", status: "Active", joined: "Jun 10" },
-  { id: 3, initials: "JS", name: "Bgy. Jose Santos", email: "jose@labangon.gov", role: "Barangay", status: "Active", joined: "May 28" },
+  { id: 2, initials: "MR", name: "Maria Reyes", email: "m.reyes@ccpo.gov", role: "CCPO", status: "Active", joined: "Jun 10" },
+  { id: 3, initials: "JS", name: "Jose Santos", email: "jose@labangon.gov", role: "Barangay", status: "Active", joined: "May 28" },
   { id: 4, initials: "AC", name: "Ana Cruz", email: "ana@email.com", role: "Citizen", status: "Suspended", joined: "Jun 20" },
   { id: 5, initials: "PT", name: "Pedro Tan", email: "pedro@email.com", role: "Citizen", status: "Active", joined: "Jun 22" },
-  { id: 6, initials: "RF", name: "Adm. Rosa Flores", email: "rosa@admin.gov", role: "Admin", status: "Active", joined: "Jun 5" },
+  { id: 6, initials: "RF", name: "Rosa Flores", email: "rosa@admin.gov", role: "Admin", status: "Active", joined: "Jun 5" },
   { id: 7, initials: "UU", name: "Unverified User", email: "new@email.com", role: "Citizen", status: "Pending", joined: "Jun 29" },
 ];
 
@@ -451,13 +453,14 @@ export default function AdminUsersPage() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-            <div>
-              <label className="block font-bold text-slate-700 mb-1.5">Full Name</label>
-              <input
-                type="text"
-                value={selectedUser.name}
-                onChange={(e) => setSelectedUser({ ...selectedUser, name: e.target.value })}
-                className="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white focus:outline-none focus:border-[#1967D2]"
+            <div className="sm:col-span-2">
+              <NameFields
+                idPrefix="admin-user"
+                variant="portal"
+                value={nameParts(selectedUser)}
+                onChange={(parts) =>
+                  setSelectedUser((prev) => ({ ...prev, ...parts, name: composeFullName(parts) }))
+                }
               />
             </div>
             <div>
@@ -490,6 +493,11 @@ export default function AdminUsersPage() {
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <button
               onClick={() => {
+                const nameError = validateNameParts(nameParts(selectedUser));
+                if (nameError) {
+                  showNotification(nameError);
+                  return;
+                }
                 setUsers((prev) =>
                   prev.map((u) => (u.id === selectedUser.id ? selectedUser : u))
                 );

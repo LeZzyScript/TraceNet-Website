@@ -12,16 +12,12 @@ import PhotoPreviewGrid from "@/components/ui/PhotoPreviewGrid";
 import Button from "@/components/ui/Button";
 import { useAuth } from "@/components/AuthProvider";
 import { isFirebaseConfigured } from "@/lib/firebase";
-import {
-  isValidAlphaName,
-  isValidContactDigits,
-  sanitizeAlphaName,
-  sanitizeContactDigits,
-} from "@/lib/auth";
 import { submitWebReport } from "@/lib/liveData";
 import { isCloudinaryConfigured, uploadPhoto } from "@/lib/cloudinary";
 import { validateReportEvidence } from "@/lib/aiMatcher";
 import { CEBU_CITY_CENTER, getBarangayCoords } from "@/lib/geo";
+import { NameFields, ContactInput } from "@/components/ui/PersonFields";
+import { composeFullName, validateContact, validateNameParts } from "@/lib/validation";
 
 const BODY_BUILDS = ["Slim", "Average", "Athletic", "Heavy"];
 
@@ -83,22 +79,20 @@ export default function ReportFoundPage() {
   }
 
   function getFullName() {
-    return [formData.firstName, formData.middleName, formData.lastName]
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .join(" ");
+    return composeFullName(formData);
+  }
+
+  function getGuestReporterParts() {
+    return {
+      firstName: formData.reporterFirstName,
+      middleName: formData.reporterMiddleName,
+      lastName: formData.reporterLastName,
+    };
   }
 
   function getReporterFullName() {
     if (isGuest) {
-      return [
-        formData.reporterFirstName,
-        formData.reporterMiddleName,
-        formData.reporterLastName,
-      ]
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .join(" ");
+      return composeFullName(getGuestReporterParts());
     }
     return formData.reporterName.trim();
   }
@@ -124,16 +118,14 @@ export default function ReportFoundPage() {
         );
         return;
       }
-      if (
-        !isValidAlphaName(formData.reporterLastName) ||
-        !isValidAlphaName(formData.reporterFirstName) ||
-        (formData.reporterMiddleName.trim() && !isValidAlphaName(formData.reporterMiddleName))
-      ) {
-        setError("Guest reporter name fields must contain alphabetical letters only.");
+      const reporterError = validateNameParts(getGuestReporterParts(), { label: "Your" });
+      if (reporterError) {
+        setError(reporterError);
         return;
       }
-      if (!isValidContactDigits(formData.contactNumber)) {
-        setError("Contact number must contain digits only (up to 13 digits).");
+      const contactError = validateContact(formData.contactNumber);
+      if (contactError) {
+        setError(contactError);
         return;
       }
       const matchedReporterBrgy = CEBU_CITY_BARANGAYS.find(
@@ -147,6 +139,19 @@ export default function ReportFoundPage() {
         setError(
           "Please agree to the Data Privacy Act (RA 10173) & public report visibility notice before submitting as a guest."
         );
+        return;
+      }
+    }
+
+    const foundNameError = validateNameParts(formData, { partial: true, label: "Found person's" });
+    if (foundNameError) {
+      setError(foundNameError);
+      return;
+    }
+    if (!isGuest && formData.contactNumber.trim()) {
+      const contactError = validateContact(formData.contactNumber, { required: false });
+      if (contactError) {
+        setError(contactError);
         return;
       }
     }
@@ -233,7 +238,9 @@ export default function ReportFoundPage() {
     } catch (err) {
       setConfirmOpen(false);
       setError(
-        err?.code === "permission-denied"
+        err?.code === "tracenet/invalid-input"
+          ? err.message
+          : err?.code === "permission-denied"
           ? "Guest submission was blocked by Firestore security rules. Please enable Anonymous Auth in Firebase Console or sign in to submit."
           : "Could not submit your sighting report. Please try again."
       );
@@ -278,29 +285,13 @@ export default function ReportFoundPage() {
               <PhotoPreviewGrid files={photoFiles} onRemove={handleRemovePhoto} />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <Field label="Last name (if known)">
-                <Input
-                  value={formData.lastName}
-                  onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
-                  placeholder="Leave blank if unknown"
-                />
-              </Field>
-              <Field label="First name (if known)">
-                <Input
-                  value={formData.firstName}
-                  onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
-                  placeholder="Leave blank if unknown"
-                />
-              </Field>
-              <Field label="Middle name (optional)">
-                <Input
-                  value={formData.middleName}
-                  onChange={(e) => setFormData({ ...formData, middleName: e.target.value })}
-                  placeholder="Optional"
-                />
-              </Field>
-            </div>
+            <NameFields
+              idPrefix="found"
+              optional
+              labelSuffix="(if known)"
+              value={formData}
+              onChange={(parts) => setFormData((f) => ({ ...f, ...parts }))}
+            />
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <Field label="Approximate age">
@@ -454,63 +445,26 @@ export default function ReportFoundPage() {
                 <div className="text-xs font-extrabold uppercase tracking-wider text-amber-900">
                   Guest Reporter Verification Details (Required)
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <Field label="Last name">
-                    <Input
-                      value={formData.reporterLastName}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          reporterLastName: sanitizeAlphaName(e.target.value),
-                        })
-                      }
-                      placeholder="Ex. Dela Cruz"
-                      required
-                    />
-                  </Field>
-                  <Field label="First name">
-                    <Input
-                      value={formData.reporterFirstName}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          reporterFirstName: sanitizeAlphaName(e.target.value),
-                        })
-                      }
-                      placeholder="Ex. Juan"
-                      required
-                    />
-                  </Field>
-                  <Field label="Middle name (optional)">
-                    <Input
-                      value={formData.reporterMiddleName}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          reporterMiddleName: sanitizeAlphaName(e.target.value),
-                        })
-                      }
-                      placeholder="Ex. Santos"
-                    />
-                  </Field>
-                </div>
+                <NameFields
+                  idPrefix="guest"
+                  value={getGuestReporterParts()}
+                  onChange={(parts) =>
+                    setFormData((f) => ({
+                      ...f,
+                      reporterFirstName: parts.firstName,
+                      reporterMiddleName: parts.middleName,
+                      reporterLastName: parts.lastName,
+                    }))
+                  }
+                />
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <Field label="Active contact number">
-                    <Input
-                      type="tel"
-                      inputMode="numeric"
-                      maxLength={13}
-                      value={formData.contactNumber}
-                      onChange={(e) =>
-                        setFormData({
-                          ...formData,
-                          contactNumber: sanitizeContactDigits(e.target.value),
-                        })
-                      }
-                      placeholder="Up to 13 digits (e.g. 09171234567)"
-                      required
-                    />
-                  </Field>
+                  <ContactInput
+                    id="guest-contact"
+                    label="Active contact number"
+                    required
+                    value={formData.contactNumber}
+                    onChange={(v) => setFormData((f) => ({ ...f, contactNumber: v }))}
+                  />
                   <Field label="Your barangay">
                     <BarangaySelect
                       value={formData.reporterBarangay}

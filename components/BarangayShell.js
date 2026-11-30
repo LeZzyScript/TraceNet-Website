@@ -103,7 +103,7 @@ export default function BarangayShell({
   const SidebarContent = () => (
     <>
       <div className="px-5 py-5 border-b border-white/10 flex items-center justify-between">
-        <Link href="/" className="flex items-center gap-3">
+        <div className="flex items-center gap-3" aria-label="TraceNet">
           <div className="w-9 h-9 rounded-xl bg-[#1967D2] flex items-center justify-center shadow-inner text-white font-extrabold text-sm">
             🏛️
           </div>
@@ -115,7 +115,7 @@ export default function BarangayShell({
               {isAdminMode ? "Barangay Admin Portal" : "Barangay Worker Portal"}
             </span>
           </div>
-        </Link>
+        </div>
         <button
           type="button"
           onClick={() => setMobileDrawerOpen(false)}

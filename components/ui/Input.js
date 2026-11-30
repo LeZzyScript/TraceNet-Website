@@ -10,7 +10,7 @@ export function Field({ label, children }) {
 }
 
 const fieldClasses =
-  "w-full border-[1.6px] border-line bg-white rounded-sm px-3.5 py-3 text-sm text-ink-900 font-medium placeholder:text-ink-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-teal-500";
+  "w-full border-[1.6px] border-line bg-white rounded-sm px-3.5 py-3 text-base sm:text-sm text-ink-900 font-medium placeholder:text-ink-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-teal-500";
 
 export function Input({ className = "", ...props }) {
   return <input className={`${fieldClasses} ${className}`.trim()} {...props} />;

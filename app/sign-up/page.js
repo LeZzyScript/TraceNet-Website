@@ -8,19 +8,13 @@ import { Field, Input, Select } from "@/components/ui/Input";
 import BarangaySelect, { CEBU_CITY_BARANGAYS } from "@/components/ui/BarangaySelect";
 import Button from "@/components/ui/Button";
 import { isFirebaseConfigured } from "@/lib/firebase";
-import {
-  friendlyAuthError,
-  isValidAlphaName,
-  isValidContactDigits,
-  registerCitizen,
-  sanitizeAlphaName,
-  sanitizeContactDigits,
-  validateStrongPassword,
-} from "@/lib/auth";
+import { friendlyAuthError, registerCitizen, validateStrongPassword } from "@/lib/auth";
+import { NameFields, ContactInput } from "@/components/ui/PersonFields";
+import { EMPTY_NAME, validateContact, validateNameParts } from "@/lib/validation";
 
 export default function SignUpPage() {
   const router = useRouter();
-  const [name, setName] = useState("");
+  const [nameParts, setNameParts] = useState({ ...EMPTY_NAME });
   const [email, setEmail] = useState("");
   const [contactNumber, setContactNumber] = useState("");
   const [barangay, setBarangay] = useState("");
@@ -35,16 +29,18 @@ export default function SignUpPage() {
   async function handleCreateAccount(e) {
     e.preventDefault();
     setError("");
-    if (!name.trim() || !email.trim() || !contactNumber.trim() || !barangay.trim() || !password) {
+    const nameError = validateNameParts(nameParts);
+    if (nameError) {
+      setError(nameError);
+      return;
+    }
+    if (!email.trim() || !barangay.trim() || !password) {
       setError("Please fill in all required fields, including your barangay.");
       return;
     }
-    if (!isValidAlphaName(name)) {
-      setError("Full name must contain alphabetical letters only.");
-      return;
-    }
-    if (!isValidContactDigits(contactNumber)) {
-      setError("Contact number must contain digits only (up to 13 digits).");
+    const contactError = validateContact(contactNumber);
+    if (contactError) {
+      setError(contactError);
       return;
     }
     const matchedBrgy = CEBU_CITY_BARANGAYS.find(
@@ -73,7 +69,7 @@ export default function SignUpPage() {
       setSubmitting(true);
       try {
         await registerCitizen({
-          name: name.trim(),
+          ...nameParts,
           email,
           contactNumber,
           barangay: matchedBrgy,
@@ -92,7 +88,7 @@ export default function SignUpPage() {
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center bg-paper px-6 py-16">
+    <main className="min-h-screen flex items-center justify-center bg-paper px-4 sm:px-6 py-10 sm:py-16">
       <div className="w-full max-w-md">
         <div className="flex flex-col items-center mb-8">
           <Image src="/logo-icon.png" alt="TraceNet" width={52} height={52} className="rounded-2xl shadow-card" />
@@ -102,15 +98,8 @@ export default function SignUpPage() {
           <p className="text-sm text-ink-500 mt-1">Report and track missing person cases</p>
         </div>
 
-        <form onSubmit={handleCreateAccount} className="bg-white border border-line rounded-lg shadow-card p-8">
-          <Field label="Full name">
-            <Input
-              placeholder="Enter your full name (letters only)"
-              autoComplete="name"
-              value={name}
-              onChange={(e) => setName(sanitizeAlphaName(e.target.value))}
-            />
-          </Field>
+        <form onSubmit={handleCreateAccount} className="bg-white border border-line rounded-lg shadow-card p-5 sm:p-8">
+          <NameFields idPrefix="signup" value={nameParts} onChange={setNameParts} stacked />
           <Field label="Email address">
             <Input
               type="email"
@@ -120,17 +109,13 @@ export default function SignUpPage() {
               onChange={(e) => setEmail(e.target.value)}
             />
           </Field>
-          <Field label="Contact number">
-            <Input
-              type="tel"
-              inputMode="numeric"
-              maxLength={13}
-              placeholder="Up to 13 digits (e.g. 09171234567 or 639171234567)"
-              autoComplete="tel"
-              value={contactNumber}
-              onChange={(e) => setContactNumber(sanitizeContactDigits(e.target.value))}
-            />
-          </Field>
+          <ContactInput
+            id="signup-contact"
+            label="Contact number"
+            required
+            value={contactNumber}
+            onChange={setContactNumber}
+          />
           <Field label="Barangay of residence">
             <BarangaySelect
               value={barangay}
