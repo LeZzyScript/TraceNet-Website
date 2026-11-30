@@ -1,12 +1,24 @@
 """
 TraceNet Objective 2 — 5-Stage Gated AI Matching Microservice
-Pipeline: Hard Filters -> DeepFace Face Gate -> 65/20/15 Score -> Name Check -> Tiers
+Pipeline: Hard Filters -> DeepFace Ensemble Face Gate -> 65/20/15 Score -> Name Check -> Tiers
+
+Face gate (v4):
+  * Detector fallback chain (RetinaFace -> MTCNN -> OpenCV) with alignment, so
+    angled / low-quality found-person photos still get a face detected.
+  * Two-model ensemble (ArcFace + Facenet512). Every detected face in every
+    photo of both reports is compared and the closest pair is kept.
+  * Three outcomes instead of pass/fail: "verified", "borderline" (sent to
+    human review, never High) and "rejected".
+  * Embeddings are computed once per photo (POST /embed) and stored on the
+    report, so /match only does a fast vector comparison.
+  * DeepFace's gender estimate is used only as a review flag, never to reject.
 
 Run locally:
   pip install -r ai-service/requirements.txt
-  uvicorn ai-service.main:app --host 0.0.0.0 --port 8000 --reload
+  uvicorn main:app --app-dir ai-service --host 0.0.0.0 --port 8000
 """
 
+from collections import OrderedDict
 from datetime import date, datetime
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Tuple
@@ -14,6 +26,7 @@ import math
 import os
 import re
 import tempfile
+import threading
 import requests
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -24,10 +37,29 @@ PHYSICAL_WEIGHT = 0.20
 CONTEXT_WEIGHT = 0.15
 
 MAX_AGE_GAP_YEARS = 8
-DEFAULT_FACE_MODEL = "ArcFace"
-DEFAULT_FACE_THRESHOLD = 0.68  # ArcFace cosine distance cutoff
 TIER_HIGH_MIN = 85.0
 TIER_REVIEW_MIN = 70.0
+
+# Face ensemble: model name -> DeepFace's default cosine-distance cutoff
+FACE_MODELS: Dict[str, float] = {"ArcFace": 0.68, "Facenet512": 0.30}
+PRIMARY_FACE_MODEL = "ArcFace"
+DEFAULT_FACE_THRESHOLD = FACE_MODELS[PRIMARY_FACE_MODEL]
+DETECTOR_BACKENDS = [
+    b.strip()
+    for b in os.environ.get("FACE_DETECTORS", "retinaface,mtcnn,opencv").split(",")
+    if b.strip()
+]
+# Mean distance/threshold ratio up to this value counts as "borderline" (human review)
+BORDERLINE_RATIO = 1.15
+# A face-verified pair (no name conflict) is surfaced for review from this score up
+VERIFIED_REVIEW_FLOOR = 55.0
+# A borderline-face pair needs at least this overall score to be surfaced
+BORDERLINE_REVIEW_MIN = 60.0
+# DeepFace gender estimate must be at least this confident to raise a flag
+GENDER_FLAG_MIN_CONFIDENCE = 90.0
+MAX_PHOTOS_PER_REPORT = 3
+MAX_FACES_PER_REPORT = 3
+FACE_DATA_VERSION = 1
 
 try:
     from deepface import DeepFace  # type: ignore
@@ -37,13 +69,29 @@ except Exception:
 
 app = FastAPI(
     title="TraceNet 5-Stage Gated AI Matching Service",
-    version="3.0.0",
+    version="4.0.0",
     description=(
-        "Hard Filters -> DeepFace ArcFace Verified Gate -> "
+        "Hard Filters -> DeepFace ArcFace+Facenet512 Ensemble Gate -> "
         "65% Face + 20% Physical Attributes + 15% Context -> "
         "Name Check Adjustment -> High / Needs review / Hidden Tiers"
     ),
 )
+
+
+@app.on_event("startup")
+def warm_up_models() -> None:
+    """Load face models in the background so the first request doesn't time out."""
+    if not DEEPFACE_AVAILABLE:
+        return
+
+    def _load() -> None:
+        for model_name in FACE_MODELS:
+            try:
+                DeepFace.build_model(model_name)
+            except Exception:
+                pass
+
+    threading.Thread(target=_load, daemon=True).start()
 
 app.add_middleware(
     CORSMiddleware,
@@ -75,11 +123,18 @@ class ReportPayload(BaseModel):
     longitude: Optional[float] = None
     description: Optional[str] = ""
     photoUrl: Optional[str] = None
+    photoUrls: Optional[List[str]] = None
+    faceData: Optional[Dict[str, Any]] = None
 
 
 class MatchPairRequest(BaseModel):
     missingReport: ReportPayload
     sightingReport: ReportPayload
+
+
+class EmbedRequest(BaseModel):
+    photoUrl: Optional[str] = None
+    photoUrls: Optional[List[str]] = None
 
 
 SYNONYM_MAP = {
@@ -198,7 +253,8 @@ def check_hard_filters(missing: ReportPayload, sighting: ReportPayload) -> Tuple
 
     m_sex = normalize_sex(missing.sex or missing.gender)
     s_sex = normalize_sex(sighting.sex or sighting.gender)
-    if m_sex and s_sex and m_sex != s_sex:
+    # Only a definite Male vs Female disagreement rejects; "Other"/unknown never does.
+    if m_sex in ("male", "female") and s_sex in ("male", "female") and m_sex != s_sex:
         reasons.append(f"Gender mismatch ({missing.sex or missing.gender} vs {sighting.sex or sighting.gender})")
 
     if missing.age is not None and sighting.age is not None and missing.age > 0 and sighting.age > 0:
@@ -218,92 +274,297 @@ def check_hard_filters(missing: ReportPayload, sighting: ReportPayload) -> Tuple
     return (len(reasons) == 0, reasons, days_apart)
 
 
-def evaluate_face_gate(missing: ReportPayload, sighting: ReportPayload) -> Dict[str, Any]:
-    if not missing.photoUrl or not sighting.photoUrl:
-        return {
-            "passed": False,
-            "verified": False,
-            "facialScore": 0.0,
-            "distance": None,
-            "threshold": DEFAULT_FACE_THRESHOLD,
-            "reason": "Both reports must include a facial photograph to pass the face gate",
-        }
+# ---------------------------------------------------------------------------
+# Face embeddings (computed once per photo, cached in memory, stored on reports)
+# ---------------------------------------------------------------------------
 
-    if missing.photoUrl == sighting.photoUrl:
-        return {
-            "passed": True,
-            "verified": True,
-            "facialScore": 99.5,
-            "distance": 0.0,
-            "threshold": DEFAULT_FACE_THRESHOLD,
-            "reason": None,
-        }
+_PHOTO_CACHE: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+_PHOTO_CACHE_MAX = 128
+_PHOTO_CACHE_LOCK = threading.Lock()
 
-    if not DEEPFACE_AVAILABLE:
-        return {
-            "passed": False,
-            "verified": False,
-            "facialScore": 0.0,
-            "distance": None,
-            "threshold": DEFAULT_FACE_THRESHOLD,
-            "reason": "DeepFace is not installed on AI service — refusing unverified face match",
-        }
 
-    p1 = p2 = ""
+def report_photo_urls(report: Any) -> List[str]:
+    urls: List[str] = []
+    raw = getattr(report, "photoUrls", None) if not isinstance(report, dict) else report.get("photoUrls")
+    single = getattr(report, "photoUrl", None) if not isinstance(report, dict) else report.get("photoUrl")
+    for u in list(raw or []) + [single]:
+        if u and isinstance(u, str) and u not in urls:
+            urls.append(u)
+    return urls[:MAX_PHOTOS_PER_REPORT]
+
+
+def _download_photo(url: str) -> str:
+    resp = requests.get(url, timeout=15)
+    resp.raise_for_status()
+    with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as fh:
+        fh.write(resp.content)
+        return fh.name
+
+
+def _estimate_gender(path: str, detector: str) -> Tuple[Optional[str], Optional[float]]:
     try:
-        with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as f1, \
-             tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as f2:
-            r1 = requests.get(missing.photoUrl, timeout=10)
-            r2 = requests.get(sighting.photoUrl, timeout=10)
-            r1.raise_for_status()
-            r2.raise_for_status()
-            f1.write(r1.content)
-            f2.write(r2.content)
-            p1, p2 = f1.name, f2.name
-
-        result = DeepFace.verify(
-            img1_path=p1,
-            img2_path=p2,
-            model_name=DEFAULT_FACE_MODEL,
-            distance_metric="cosine",
-            enforce_detection=True,
+        res = DeepFace.analyze(
+            img_path=path,
+            actions=["gender"],
+            detector_backend=detector,
+            enforce_detection=False,
         )
-        distance = float(result.get("distance", 1.0))
-        threshold = float(result.get("threshold", DEFAULT_FACE_THRESHOLD)) or DEFAULT_FACE_THRESHOLD
-        verified = bool(result.get("verified", False)) and distance <= threshold
+        first = res[0] if isinstance(res, list) else res
+        dominant = str(first.get("dominant_gender", "")).lower()
+        scores = first.get("gender") or {}
+        if dominant in ("man", "male"):
+            return "male", round(float(scores.get("Man", 0.0)), 1)
+        if dominant in ("woman", "female"):
+            return "female", round(float(scores.get("Woman", 0.0)), 1)
+    except Exception:
+        pass
+    return None, None
 
-        if not verified:
+
+def _embed_photo_uncached(url: str) -> Dict[str, Any]:
+    path = ""
+    try:
+        path = _download_photo(url)
+    except Exception as exc:
+        return {"status": "error", "error": f"Could not download photo: {exc}", "faces": []}
+
+    try:
+        for detector in DETECTOR_BACKENDS:
+            per_model: Dict[str, List[List[float]]] = {}
+            confidences: List[float] = []
+            try:
+                for model_name in FACE_MODELS:
+                    reps = DeepFace.represent(
+                        img_path=path,
+                        model_name=model_name,
+                        detector_backend=detector,
+                        enforce_detection=True,
+                        align=True,
+                    )
+                    per_model[model_name] = [
+                        [round(float(v), 5) for v in r["embedding"]] for r in reps
+                    ]
+                    if not confidences:
+                        confidences = [float(r.get("face_confidence") or 0.0) for r in reps]
+            except Exception:
+                continue  # no face with this detector -> try the next one
+
+            # Same detector + image -> same face order across models, pair by index.
+            n_faces = min(len(v) for v in per_model.values()) if per_model else 0
+            if n_faces == 0:
+                continue
+            faces = []
+            for i in range(n_faces):
+                face = {m: per_model[m][i] for m in per_model}
+                face["confidence"] = round(confidences[i], 3) if i < len(confidences) else None
+                faces.append(face)
+            gender, gender_conf = _estimate_gender(path, detector)
             return {
-                "passed": False,
-                "verified": False,
-                "facialScore": 0.0,
-                "distance": round(distance, 4),
-                "threshold": round(threshold, 4),
-                "reason": f"Failed DeepFace {DEFAULT_FACE_MODEL} verified threshold (distance {distance:.3f} > {threshold:.2f})",
+                "status": "ok",
+                "detector": detector,
+                "faces": faces,
+                "predictedGender": gender,
+                "genderConfidence": gender_conf,
             }
 
-        calibrated = round(max(70.0, min(100.0, (1.0 - 0.30 * (distance / threshold)) * 100.0)), 1)
         return {
-            "passed": True,
-            "verified": True,
-            "facialScore": calibrated,
-            "distance": round(distance, 4),
-            "threshold": round(threshold, 4),
-            "reason": None,
-        }
-    except Exception as exc:
-        return {
-            "passed": False,
-            "verified": False,
-            "facialScore": 0.0,
-            "distance": None,
-            "threshold": DEFAULT_FACE_THRESHOLD,
-            "reason": f"Face detection/verification failed: {exc}",
+            "status": "no_face",
+            "error": f"No face detected (tried {', '.join(DETECTOR_BACKENDS)})",
+            "faces": [],
         }
     finally:
-        for p in (p1, p2):
-            if p and os.path.exists(p):
-                os.remove(p)
+        if path and os.path.exists(path):
+            os.remove(path)
+
+
+def embed_photo(url: str) -> Dict[str, Any]:
+    with _PHOTO_CACHE_LOCK:
+        if url in _PHOTO_CACHE:
+            _PHOTO_CACHE.move_to_end(url)
+            return _PHOTO_CACHE[url]
+    result = _embed_photo_uncached(url)
+    if result["status"] != "error":  # don't cache transient download failures
+        with _PHOTO_CACHE_LOCK:
+            _PHOTO_CACHE[url] = result
+            while len(_PHOTO_CACHE) > _PHOTO_CACHE_MAX:
+                _PHOTO_CACHE.popitem(last=False)
+    return result
+
+
+def build_face_data(urls: List[str]) -> Dict[str, Any]:
+    if not DEEPFACE_AVAILABLE:
+        return {"version": FACE_DATA_VERSION, "status": "error", "error": "DeepFace is not installed", "faces": []}
+    if not urls:
+        return {"version": FACE_DATA_VERSION, "status": "no_photo", "faces": []}
+
+    faces: List[Dict[str, Any]] = []
+    detectors: List[str] = []
+    errors: List[str] = []
+    gender, gender_conf = None, None
+    any_no_face = False
+    for url in urls:
+        res = embed_photo(url)
+        if res["status"] == "ok":
+            faces.extend(res["faces"])
+            detectors.append(res["detector"])
+            if gender is None and res.get("predictedGender"):
+                gender, gender_conf = res["predictedGender"], res.get("genderConfidence")
+        elif res["status"] == "no_face":
+            any_no_face = True
+        if res.get("error"):
+            errors.append(res["error"])
+
+    if faces:
+        status = "ok"
+    elif any_no_face:
+        status = "no_face"
+    else:
+        status = "error"
+    return {
+        "version": FACE_DATA_VERSION,
+        "status": status,
+        "models": list(FACE_MODELS.keys()),
+        "detector": detectors[0] if detectors else None,
+        "faces": faces[:MAX_FACES_PER_REPORT],
+        "predictedGender": gender,
+        "genderConfidence": gender_conf,
+        "photoCount": len(urls),
+        "error": None if faces else ("; ".join(errors) or None),
+    }
+
+
+def get_face_data(report: ReportPayload) -> Dict[str, Any]:
+    stored = report.faceData
+    if (
+        isinstance(stored, dict)
+        and stored.get("version") == FACE_DATA_VERSION
+        and stored.get("status") in ("ok", "no_face")
+    ):
+        return stored
+    return build_face_data(report_photo_urls(report))
+
+
+def _cosine_distance(a: List[float], b: List[float]) -> Optional[float]:
+    if not a or not b or len(a) != len(b):
+        return None
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    if na == 0 or nb == 0:
+        return None
+    return 1.0 - dot / (na * nb)
+
+
+def compare_face_data(fd1: Dict[str, Any], fd2: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensemble comparison: closest face pair per model, then vote across models."""
+    models: Dict[str, Dict[str, Any]] = {}
+    for model_name, threshold in FACE_MODELS.items():
+        best: Optional[float] = None
+        for f1 in fd1.get("faces") or []:
+            for f2 in fd2.get("faces") or []:
+                d = _cosine_distance(f1.get(model_name) or [], f2.get(model_name) or [])
+                if d is not None and (best is None or d < best):
+                    best = d
+        if best is not None:
+            models[model_name] = {
+                "distance": round(best, 4),
+                "threshold": threshold,
+                "ratio": round(best / threshold, 4),
+                "verified": best <= threshold,
+            }
+
+    if not models:
+        return {
+            "passed": False, "status": "rejected", "verified": False, "facialScore": 0.0,
+            "distance": None, "threshold": DEFAULT_FACE_THRESHOLD, "models": {},
+            "reason": "No comparable face embeddings between the two reports",
+        }
+
+    votes = sum(1 for m in models.values() if m["verified"])
+    mean_ratio = sum(m["ratio"] for m in models.values()) / len(models)
+    primary = models.get(PRIMARY_FACE_MODEL) or next(iter(models.values()))
+    names = "+".join(models.keys())
+    raw = (1.0 - 0.30 * mean_ratio) * 100.0
+
+    if votes == len(models):
+        status, score = "verified", round(max(70.0, min(100.0, raw)), 1)
+    elif votes >= 1 or mean_ratio <= BORDERLINE_RATIO:
+        status, score = "borderline", round(max(55.0, min(75.0, raw)), 1)
+    else:
+        status, score = "rejected", 0.0
+
+    reason = None
+    if status == "rejected":
+        detail = ", ".join(f"{k} {v['distance']:.3f}>{v['threshold']:.2f}" for k, v in models.items())
+        reason = f"Faces do not match ({names}: {detail})"
+    return {
+        "passed": status != "rejected",
+        "status": status,
+        "verified": status == "verified",
+        "facialScore": score,
+        "distance": primary["distance"],
+        "threshold": primary["threshold"],
+        "models": models,
+        "meanRatio": round(mean_ratio, 4),
+        "reason": reason,
+    }
+
+
+def _face_fail(reason: str) -> Dict[str, Any]:
+    return {
+        "passed": False, "status": "rejected", "verified": False, "facialScore": 0.0,
+        "distance": None, "threshold": DEFAULT_FACE_THRESHOLD, "models": {}, "reason": reason,
+    }
+
+
+def evaluate_face_gate(missing: ReportPayload, sighting: ReportPayload) -> Dict[str, Any]:
+    m_urls, s_urls = report_photo_urls(missing), report_photo_urls(sighting)
+    if not m_urls or not s_urls:
+        return _face_fail("Both reports must include a facial photograph to pass the face gate")
+
+    if set(m_urls) & set(s_urls):
+        return {
+            "passed": True, "status": "verified", "verified": True, "facialScore": 99.5,
+            "distance": 0.0, "threshold": DEFAULT_FACE_THRESHOLD, "models": {}, "reason": None,
+            "missingFace": None, "sightingFace": None,
+        }
+
+    fd_m, fd_s = get_face_data(missing), get_face_data(sighting)
+    for label, fd in (("missing-person", fd_m), ("found-person", fd_s)):
+        if fd.get("status") != "ok":
+            detail = fd.get("error") or fd.get("status")
+            return {**_face_fail(f"No usable face in the {label} photo ({detail})"),
+                    "missingFace": fd_m, "sightingFace": fd_s}
+
+    result = compare_face_data(fd_m, fd_s)
+    result["missingFace"], result["sightingFace"] = fd_m, fd_s
+    return result
+
+
+def photo_gender_flags(
+    missing: ReportPayload, sighting: ReportPayload, gate: Dict[str, Any]
+) -> List[str]:
+    """DeepFace gender estimate vs reported sex. Only raises a review flag, never rejects."""
+    flags: List[str] = []
+    for label, report, fd in (
+        ("Missing-person", missing, gate.get("missingFace")),
+        ("Found-person", sighting, gate.get("sightingFace")),
+    ):
+        if not isinstance(fd, dict):
+            continue
+        predicted = fd.get("predictedGender")
+        conf = fd.get("genderConfidence") or 0.0
+        reported = normalize_sex(report.sex or report.gender)
+        if (
+            predicted in ("male", "female")
+            and reported in ("male", "female")
+            and predicted != reported
+            and conf >= GENDER_FLAG_MIN_CONFIDENCE
+        ):
+            flags.append(
+                f"{label} photo appears {predicted} ({conf:.0f}%) but report says {reported} – check"
+            )
+    return flags
 
 
 def compute_physical_attributes(missing: ReportPayload, sighting: ReportPayload) -> Tuple[float, List[str]]:
@@ -499,6 +760,26 @@ def classify_tier(score: float) -> Tuple[str, str, bool]:
     return "hidden", "Hidden", False
 
 
+def finalize_tier(overall: float, face_status: str, name_conflict: bool, has_flags: bool) -> Tuple[str, str, bool]:
+    """
+    Tier rules on top of the score bands:
+      * Borderline face -> never High; shown for review only if overall >= BORDERLINE_REVIEW_MIN.
+      * Verified face (no name conflict) -> shown for review from VERIFIED_REVIEW_FLOOR up,
+        so sparse descriptions don't hide a strong face match.
+      * Name conflict or any review flag -> never High (a person must check it).
+    """
+    tier, label, visible = classify_tier(overall)
+    if face_status == "borderline":
+        if overall >= BORDERLINE_REVIEW_MIN:
+            return "needs_review", "Needs review", True
+        return "hidden", "Hidden", False
+    if tier == "hidden" and face_status == "verified" and not name_conflict and overall >= VERIFIED_REVIEW_FLOOR:
+        return "needs_review", "Needs review", True
+    if tier == "high" and (name_conflict or has_flags):
+        return "needs_review", "Needs review", True
+    return tier, label, visible
+
+
 def recommend_fiswg_tier(overall: float) -> int:
     if overall >= 90:
         return 5
@@ -516,11 +797,23 @@ def health() -> Dict[str, Any]:
     return {
         "status": "ok",
         "deepfaceLoaded": DEEPFACE_AVAILABLE,
-        "faceModel": DEFAULT_FACE_MODEL,
-        "faceThreshold": DEFAULT_FACE_THRESHOLD,
+        "faceModels": FACE_MODELS,
+        "detectors": DETECTOR_BACKENDS,
+        "borderlineRatio": BORDERLINE_RATIO,
         "weights": {"face": FACE_WEIGHT, "physical": PHYSICAL_WEIGHT, "context": CONTEXT_WEIGHT},
-        "tiers": {"high": ">=85%", "needs_review": "70-84%", "hidden": "<70%"},
+        "tiers": {
+            "high": ">=85%",
+            "needs_review": f"70-84% (or >={VERIFIED_REVIEW_FLOOR:.0f}% with a verified face)",
+            "hidden": "<70%",
+        },
     }
+
+
+@app.post("/embed")
+def embed(req: EmbedRequest) -> Dict[str, Any]:
+    """Compute face embeddings for a report's photos. Store the result on the report as `faceData`."""
+    urls = report_photo_urls(req)
+    return build_face_data(urls)
 
 
 @app.post("/match")
@@ -556,7 +849,7 @@ def match_pair(req: MatchPairRequest) -> Dict[str, Any]:
             "daysApart": None,
             "matchedAttributes": [],
             "fiswgRecommendedTier": 1,
-            "engine": "fastapi-deepface-gated-v3",
+            "engine": "fastapi-deepface-ensemble-v4",
         }
 
     # Stage 2: Face Gate
@@ -569,6 +862,8 @@ def match_pair(req: MatchPairRequest) -> Dict[str, Any]:
             "rejectedStage": "face_gate",
             "rejectedReasons": [face_gate["reason"]],
             "faceVerified": False,
+            "faceStatus": "rejected",
+            "faceModels": face_gate.get("models") or {},
             "faceDistance": face_gate["distance"],
             "faceThreshold": face_gate["threshold"],
             "facialScore": 0.0,
@@ -590,7 +885,7 @@ def match_pair(req: MatchPairRequest) -> Dict[str, Any]:
             "daysApart": days_apart,
             "matchedAttributes": [],
             "fiswgRecommendedTier": 1,
-            "engine": "fastapi-deepface-gated-v3",
+            "engine": "fastapi-deepface-ensemble-v4",
         }
 
     # Stage 3: Weighted Score (65% Face + 20% Physical Attributes + 15% Context)
@@ -617,11 +912,23 @@ def match_pair(req: MatchPairRequest) -> Dict[str, Any]:
     overall = round(max(0.0, min(100.0, adjusted)), 1)
 
     # Stage 5: Tiers
-    tier, tier_label, visible = classify_tier(overall)
-    attrs = [f"✓ DeepFace Verified ({facial_score:.1f}%)"] + phys_attrs + ctx_attrs
+    face_status = face_gate.get("status", "verified")
+    flags = [name_check["flag"]] if name_check["flag"] else []
+    if face_status == "borderline":
+        flags.append("Borderline face similarity – manual photo check")
+    flags.extend(photo_gender_flags(req.missingReport, req.sightingReport, face_gate))
+    tier, tier_label, visible = finalize_tier(
+        overall, face_status, name_check["nameConflict"], bool(flags)
+    )
+    model_names = "+".join((face_gate.get("models") or {}).keys()) or "exact image"
+    face_attr = (
+        f"✓ DeepFace verified ({model_names}, {facial_score:.1f}%)"
+        if face_status == "verified"
+        else f"~ Borderline face similarity ({model_names}, {facial_score:.1f}%)"
+    )
+    attrs = [face_attr] + phys_attrs + ctx_attrs
     if name_check["attr"]:
         attrs.append(name_check["attr"])
-    flags = [name_check["flag"]] if name_check["flag"] else []
     non_face_combined = round(
         ((PHYSICAL_WEIGHT * physical_score + CONTEXT_WEIGHT * context_score) / (PHYSICAL_WEIGHT + CONTEXT_WEIGHT)),
         1,
@@ -633,7 +940,9 @@ def match_pair(req: MatchPairRequest) -> Dict[str, Any]:
         "rejected": False,
         "rejectedStage": None,
         "rejectedReasons": [],
-        "faceVerified": True,
+        "faceVerified": face_status == "verified",
+        "faceStatus": face_status,
+        "faceModels": face_gate.get("models") or {},
         "faceDistance": face_gate["distance"],
         "faceThreshold": face_gate["threshold"],
         "facialScore": facial_score,
@@ -662,5 +971,5 @@ def match_pair(req: MatchPairRequest) -> Dict[str, Any]:
         "daysApart": days_apart,
         "matchedAttributes": attrs,
         "fiswgRecommendedTier": recommend_fiswg_tier(overall),
-        "engine": "fastapi-deepface-gated-v3",
+        "engine": "fastapi-deepface-ensemble-v4",
     }

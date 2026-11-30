@@ -13,6 +13,9 @@ import {
   recommendFiswgTier,
   FISWG_TIERS,
   FISWG_FEATURES,
+  compareFaceData,
+  finalizeMatchTier,
+  passesReviewCutoff,
 } from "../lib/aiMatcher.js";
 import { filterNearbyCases, computeHotspots } from "../lib/geo.js";
 
@@ -164,6 +167,78 @@ const ranked = rankCandidatesForReport(
 );
 assert.equal(ranked.length, 1, "Only hard-filter + face-gate passing candidate should rank");
 assert.equal(ranked[0].sightingReportId, "s-101");
+
+// 7. DeepFace ensemble face data (ArcFace + Facenet512), borderline review, gender flags
+const unit = (seed) => Array.from({ length: 512 }, (_, i) => Math.sin(i * seed + seed));
+const mix = (a, b, t) => a.map((v, i) => v * (1 - t) + b[i] * t);
+const face = (arc, fn) => ({ version: 1, status: "ok", faces: [{ ArcFace: arc, Facenet512: fn }] });
+const arcA = unit(1.1);
+const fnA = unit(2.3);
+
+const sameFace = compareFaceData(face(arcA, fnA), face(arcA, fnA));
+assert.equal(sameFace.status, "verified", "Identical embeddings in both models must verify");
+
+const otherFace = compareFaceData(face(arcA, fnA), face(unit(7.7), unit(9.1)));
+assert.equal(otherFace.status, "rejected", "Unrelated embeddings must be rejected");
+
+// ArcFace agrees, Facenet512 does not -> borderline, never High
+const split = compareFaceData(face(arcA, fnA), face(arcA, unit(9.1)));
+assert.equal(split.status, "borderline", "Model disagreement must go to human review");
+assert.ok(split.facialScore <= 75);
+
+const multiFace = compareFaceData(face(arcA, fnA), {
+  version: 1,
+  status: "ok",
+  faces: [{ ArcFace: unit(7.7), Facenet512: unit(9.1) }, { ArcFace: arcA, Facenet512: fnA }],
+});
+assert.equal(multiFace.status, "verified", "Closest face in a multi-face photo must be used");
+
+const ensembleMatch = computeWeightedMatch(
+  { ...baseMissing, faceData: face(arcA, fnA) },
+  { ...baseSighting, faceData: face(arcA, fnA) }
+);
+assert.equal(ensembleMatch.rejected, false);
+assert.equal(ensembleMatch.faceStatus, "verified");
+
+const borderlineMatch = computeWeightedMatch(
+  { ...baseMissing, faceData: face(arcA, fnA) },
+  { ...baseSighting, faceData: face(arcA, unit(9.1)) }
+);
+assert.equal(borderlineMatch.faceStatus, "borderline");
+assert.notEqual(borderlineMatch.matchTier, "high", "Borderline face can never be High");
+assert.ok(borderlineMatch.flags.some((f) => f.startsWith("Borderline face")));
+
+const noFace = computeWeightedMatch(
+  { ...baseMissing, faceData: face(arcA, fnA) },
+  { ...baseSighting, faceData: { version: 1, status: "no_face", faces: [], error: "No face detected" } }
+);
+assert.equal(noFace.rejectedStage, "face_gate");
+assert.ok(noFace.rejectedReasons[0].includes("found-person photo"));
+
+// Gender: hard filter still rejects Male vs Female; "Other"/unknown does not
+assert.equal(checkHardFilters({ ...baseMissing, sex: "Male" }, { ...baseSighting, sex: "" }).passed, true);
+assert.equal(checkHardFilters({ ...baseMissing, sex: "Male" }, { ...baseSighting, sex: "Other" }).passed, true);
+const genderFlagged = computeWeightedMatch(
+  { ...baseMissing, faceData: face(arcA, fnA) },
+  { ...baseSighting, faceData: { ...face(arcA, fnA), predictedGender: "female", genderConfidence: 97 } }
+);
+assert.equal(genderFlagged.rejected, false, "Photo gender estimate must never reject on its own");
+assert.ok(genderFlagged.flags.some((f) => f.includes("appears female")));
+assert.notEqual(genderFlagged.matchTier, "high", "Gender flag forces human review");
+
+// Name conflict still penalised and never High
+const ensembleConflict = computeWeightedMatch(
+  { ...baseMissing, faceData: face(arcA, fnA) },
+  { ...baseSighting, name: "Pedro Reyes", faceData: face(arcA, fnA) }
+);
+assert.equal(ensembleConflict.nameConflict, true);
+assert.notEqual(ensembleConflict.matchTier, "high");
+
+// Verified face with sparse attributes still surfaces for review (floor 55)
+assert.equal(finalizeMatchTier(60, "verified", false, false).tier, "needs_review");
+assert.equal(finalizeMatchTier(60, "verified", true, false).tier, "hidden");
+assert.equal(finalizeMatchTier(58, "borderline", false, true).tier, "hidden");
+assert.ok(passesReviewCutoff({ overallConfidence: 60, matchTier: "needs_review", visible: true }, 70));
 
 const nearby = filterNearbyCases(10.308, 123.875, [baseMissing, baseSighting], 2);
 assert.equal(nearby.length, 2);

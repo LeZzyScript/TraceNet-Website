@@ -3,6 +3,8 @@ import {
   checkHardFilters,
   computeWeightedMatch,
   rankCandidatesForReport,
+  passesReviewCutoff,
+  FACE_MODELS,
   FACE_WEIGHT,
   PHYSICAL_WEIGHT,
   CONTEXT_WEIGHT,
@@ -13,11 +15,14 @@ import {
 } from "@/lib/aiMatcher";
 
 const AI_SERVICE_URL = (process.env.NEXT_PUBLIC_AI_SERVICE_URL || "").trim();
+// Pairs with stored faceData compare in milliseconds; pairs without it make the service
+// download and embed photos (several seconds on CPU), so allow a generous timeout.
+const MATCH_TIMEOUT_MS = Number(process.env.AI_MATCH_TIMEOUT_MS) || 25000;
 
 async function tryFastApiMatch(missingReport, sightingReport) {
   if (!AI_SERVICE_URL) return null;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4000);
+  const timer = setTimeout(() => controller.abort(), MATCH_TIMEOUT_MS);
   try {
     const res = await fetch(`${AI_SERVICE_URL.replace(/\/$/, "")}/match`, {
       method: "POST",
@@ -37,7 +42,9 @@ async function tryFastApiMatch(missingReport, sightingReport) {
 export async function GET() {
   return NextResponse.json({
     status: "ok",
-    pipeline: "Hard Filters -> DeepFace Face Gate -> 65/20/15 Score -> Name Check -> Tiers",
+    pipeline: "Hard Filters -> DeepFace Ensemble Face Gate -> 65/20/15 Score -> Name Check -> Tiers",
+    aiServiceConfigured: Boolean(AI_SERVICE_URL),
+    faceModels: FACE_MODELS,
     formula: "0.65 * Face + 0.20 * Physical + 0.15 * Context (then Name Check adjustment)",
     weights: { face: FACE_WEIGHT, physical: PHYSICAL_WEIGHT, context: CONTEXT_WEIGHT },
     tiers: {
@@ -89,12 +96,7 @@ export async function POST(request) {
             result = computeWeightedMatch(missing, sighting);
           }
 
-          if (
-            !result.rejected &&
-            result.faceVerified &&
-            result.visible &&
-            result.overallConfidence >= minConfidence
-          ) {
+          if (passesReviewCutoff(result, minConfidence)) {
             matches.push({
               ...result,
               missingReport: missing,

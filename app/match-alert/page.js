@@ -69,7 +69,11 @@ function MatchAlertInner() {
       computeWeightedMatch(
         missingReport,
         sightingReport,
-        liveBundle?.match?.facialScore ?? null
+        // With stored DeepFace faceData on both reports, recompute the ensemble verdict;
+        // otherwise reuse the persisted facial score.
+        missingReport?.faceData && sightingReport?.faceData
+          ? null
+          : liveBundle?.match?.facialScore ?? null
       ),
     [missingReport, sightingReport, liveBundle]
   );

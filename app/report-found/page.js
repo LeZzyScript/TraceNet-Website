@@ -38,7 +38,7 @@ export default function ReportFoundPage() {
     middleName: "",
     lastName: "",
     age: "",
-    sex: "Female",
+    sex: "",
     height: "",
     bodyBuild: "",
     hair: "",
@@ -318,6 +318,7 @@ export default function ReportFoundPage() {
                   value={formData.sex}
                   onChange={(e) => setFormData({ ...formData, sex: e.target.value })}
                 >
+                  <option value="">Unknown / not sure</option>
                   <option value="Female">Female</option>
                   <option value="Male">Male</option>
                   <option value="Other">Other</option>
@@ -576,7 +577,7 @@ export default function ReportFoundPage() {
                 <span className="text-ink-400">Subject</span>
                 <span className="font-bold text-navy-900 text-right">
                   {getFullName() || "Unidentified person"}
-                  {formData.age ? ` (~${formData.age})` : ""} · {formData.sex}
+                  {formData.age ? ` (~${formData.age})` : ""} · {formData.sex || "Gender unknown"}
                 </span>
               </div>
               <div>
