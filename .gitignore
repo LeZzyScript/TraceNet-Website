@@ -31,3 +31,6 @@ yarn-error.log*
 # firebase service-account keys (never commit)
 *service-account*.json
 *firebase-adminsdk*.json
+
+# local CCPO admin credentials list (never commit)
+ccpo-admin-accounts.txt
