@@ -328,7 +328,10 @@ export default function BarangayWorkspace({ mode = "worker" }) {
         const mine = rows.filter((a) => {
           const targets = Array.isArray(a.targetBarangays) ? a.targetBarangays : [];
           return targets.some((t) => {
-            const tv = String(t || "").trim().toLowerCase();
+            const tv = String(t || "")
+              .replace(/^brgy\.?\s*/i, "")
+              .trim()
+              .toLowerCase();
             return tv === "all" || (norm && tv === norm);
           });
         });

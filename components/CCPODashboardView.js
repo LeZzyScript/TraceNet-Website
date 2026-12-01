@@ -5,8 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import CCPOShell from "@/components/CCPOShell";
 import DataModeBanner from "@/components/DataModeBanner";
+import RecipientSelect from "@/components/ui/RecipientSelect";
 import { useLiveCases } from "@/lib/useLiveCases";
 import {
+  acknowledgeInterAgencyAlert,
   approveReport,
   dispatchInterAgencyAlert,
   flagReport,
@@ -44,9 +46,10 @@ export default function CCPODashboardView({ mode = "officer" }) {
   const [stationPriorityOnly, setStationPriorityOnly] = useState(false);
   const [toast, setToast] = useState("");
   const [coordination, setCoordination] = useState([]);
+  const [previewAlert, setPreviewAlert] = useState(null);
   const [dispatchBusy, setDispatchBusy] = useState(false);
   const [showDispatchModal, setShowDispatchModal] = useState(false);
-  const [targetBrgy, setTargetBrgy] = useState("ALL");
+  const [targetRecipients, setTargetRecipients] = useState(["ALL"]);
   const [caseRef, setCaseRef] = useState("");
   const [alertMessage, setAlertMessage] = useState(
     "Deploy patrol unit and coordinate with barangay desk for immediate verification."
@@ -152,26 +155,47 @@ export default function CCPODashboardView({ mode = "officer" }) {
     );
   }, [live]);
 
+  // Alerts addressed to this CCPO station (or ALL) so officers/admins see & preview them above Live Case Feed.
+  const incomingStationAlerts = useMemo(() => {
+    if (!coordination.length) return [];
+    return coordination.filter((a) => {
+      const targets = Array.isArray(a.targetBarangays) ? a.targetBarangays : [];
+      return targets.some((t) => {
+        const tv = String(t || "").trim();
+        if (tv.toLowerCase() === "all") return true;
+        if (!hasStation) return true;
+        const parsed = formatStation(tv, "");
+        return parsed.number != null && parsed.number === station.number;
+      });
+    });
+  }, [coordination, hasStation, station.number]);
+
   async function handleDispatchAlert(e) {
     e.preventDefault();
     if (!live || dispatchBusy) return;
+    if (!targetRecipients.length) {
+      showToast("Select at least one barangay, CCPO station, or ALL.");
+      return;
+    }
     setDispatchBusy(true);
     try {
-      const cleanedTarget = String(targetBrgy || "ALL")
-        .replace(/^Brgy\.\s*/i, "")
-        .trim();
+      const cleanedTargets = targetRecipients
+        .map((t) => String(t || "").replace(/^Brgy\.\s*/i, "").trim())
+        .filter(Boolean);
       await dispatchInterAgencyAlert(
         {
           title: caseRef ? `CCPO Alert — Case ${caseRef}` : "CCPO Inter-Agency Coordination Alert",
           body: alertMessage,
           caseRef,
-          targetBarangays: cleanedTarget ? [cleanedTarget] : ["ALL"],
+          targetBarangays: cleanedTargets.length ? cleanedTargets : ["ALL"],
           sourceStation: profile?.station || "CCPO Headquarters",
         },
         { uid: user?.uid, name: profile?.name || user?.displayName || user?.email }
       );
       setCaseRef("");
+      setTargetRecipients(["ALL"]);
       setShowDispatchModal(false);
+      showToast("Inter-agency alert dispatched to selected recipients.");
     } finally {
       setDispatchBusy(false);
     }
@@ -318,6 +342,77 @@ export default function CCPODashboardView({ mode = "officer" }) {
           >
             Review Case →
           </Link>
+        </div>
+      )}
+
+      {live && incomingStationAlerts.length > 0 && (
+        <div className="bg-blue-50/80 border border-blue-200 rounded-2xl p-4 mb-6 space-y-2.5 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-[#0B2240] flex items-center gap-2">
+              <span>📡</span> Incoming Inter-Agency Alerts for {hasStation ? station.short : "CCPO"} ({incomingStationAlerts.length})
+            </div>
+          </div>
+          <div className="space-y-2">
+            {incomingStationAlerts.slice(0, 3).map((a) => {
+              const myLabel = hasStation ? station.short : "CCPO HQ";
+              const acked = (a.acknowledgedBy || []).some(
+                (x) => String(x.barangay || "").toLowerCase() === myLabel.toLowerCase()
+              );
+              return (
+                <div
+                  key={a.id}
+                  className="bg-white rounded-xl border border-blue-200/80 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-extrabold text-[#0B2240]">{a.title}</span>
+                      {a.caseRef && (
+                        <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                          {a.caseRef}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-slate-600 mt-0.5 line-clamp-2">{a.body}</div>
+                    <div className="text-[11px] text-slate-400 mt-1">
+                      From {a.sourceStation || "CCPO Command"} · {relativeTime(a.createdAt)}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewAlert(a)}
+                      className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B2240] text-xs font-bold cursor-pointer"
+                    >
+                      Preview
+                    </button>
+                    <button
+                      type="button"
+                      disabled={inspectBusy || acked}
+                      onClick={() =>
+                        runInspectAction(
+                          () =>
+                            acknowledgeInterAgencyAlert(
+                              a.id,
+                              a.acknowledgedBy,
+                              myLabel,
+                              actor
+                            ),
+                          `Acknowledged alert for ${myLabel}.`
+                        )
+                      }
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                        acked
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200 cursor-default"
+                          : "bg-[#1967D2] hover:bg-[#1454B0] text-white"
+                      }`}
+                    >
+                      {acked ? "✓ Acknowledged" : "✓ Acknowledge"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -482,8 +577,10 @@ export default function CCPODashboardView({ mode = "officer" }) {
             {coordination.slice(0, 8).map((item) => {
               const ackCount = Array.isArray(item.acknowledgedBy) ? item.acknowledgedBy.length : 0;
               const targetLabel = (item.targetBarangays || []).includes("ALL")
-                ? "All 80 Barangays"
-                : (item.targetBarangays || []).map((b) => `Brgy. ${b}`).join(", ");
+                ? "All 80 Barangays & 13 CCPO Stations"
+                : (item.targetBarangays || [])
+                    .map((b) => (/^station\s+\d+/i.test(b) ? b : `Brgy. ${b}`))
+                    .join(", ");
               return (
                 <div
                   key={item.id}
@@ -939,6 +1036,60 @@ export default function CCPODashboardView({ mode = "officer" }) {
         </div>
       )}
 
+      {previewAlert && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setPreviewAlert(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200 space-y-3 text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 pb-2 border-b border-slate-100">
+              <div>
+                <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#1967D2]">
+                  Inter-Agency Coordination Alert
+                </div>
+                <h3 className="font-head font-extrabold text-base text-[#0B2240] mt-0.5">
+                  {previewAlert.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewAlert(null)}
+                className="w-7 h-7 rounded-lg bg-slate-100 text-slate-600 hover:text-slate-900 font-bold cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="text-slate-700 leading-relaxed whitespace-pre-line">
+              {previewAlert.body}
+            </p>
+            <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-3 space-y-1 text-[11px] text-slate-600">
+              <div>
+                <strong>From:</strong> {previewAlert.sourceStation || "CCPO Command"}
+              </div>
+              {previewAlert.caseRef && (
+                <div>
+                  <strong>Case Ref:</strong> {previewAlert.caseRef}
+                </div>
+              )}
+              <div>
+                <strong>Recipients:</strong>{" "}
+                {(previewAlert.targetBarangays || []).includes("ALL")
+                  ? "All 80 Barangays & 13 CCPO Stations"
+                  : (previewAlert.targetBarangays || [])
+                      .map((b) => (/^station\s+\d+/i.test(b) ? b : `Brgy. ${b}`))
+                      .join(", ")}
+              </div>
+              <div>
+                <strong>Sent:</strong> {relativeTime(previewAlert.createdAt)}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showDispatchModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200">
@@ -951,13 +1102,12 @@ export default function CCPODashboardView({ mode = "officer" }) {
             <form onSubmit={handleDispatchAlert} className="space-y-3.5 text-xs">
               <div>
                 <label className="font-bold text-slate-700 block mb-1">
-                  Recipient Barangay / Station
+                  Recipient Barangay / CCPO Station
                 </label>
-                <input
-                  value={targetBrgy}
-                  onChange={(e) => setTargetBrgy(e.target.value)}
-                  className="w-full border border-slate-200 rounded-xl px-3.5 py-2.5 bg-slate-50 focus:bg-white focus:outline-none focus:border-[#1967D2]"
-                  required
+                <RecipientSelect
+                  selected={targetRecipients}
+                  onChange={setTargetRecipients}
+                  placeholder="Type barangay (e.g. Talamban), Station (e.g. Station 8), or ALL..."
                 />
               </div>
               <div>
