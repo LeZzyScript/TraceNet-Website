@@ -189,15 +189,17 @@ export async function POST(request) {
         body.candidateReports,
         minConfidence
       );
+      const scoredPairs = matches.filter((m) => m.faceVerified === true).length;
       return NextResponse.json({
         success: true,
         count: matches.length,
         matches,
         deepface: {
-          configured: false,
-          active: false,
-          scoredPairs: 0,
-          error: "AI_SERVICE_URL is not configured",
+          configured: scoredPairs > 0,
+          active: scoredPairs > 0,
+          source: scoredPairs > 0 ? "stored_embeddings" : "none",
+          scoredPairs,
+          error: scoredPairs > 0 ? null : "No stored DeepFace embeddings on one or both reports",
         },
       });
     }
