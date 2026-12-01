@@ -13,19 +13,11 @@ import {
   forwardReport,
   resolveReport,
   runAiScanAndPersistMatches,
-  setReportStatus,
   subscribeInterAgencyAlerts,
 } from "@/lib/liveData";
+import { matchLikelihoodStyle } from "@/lib/aiMatcher";
 import { ccpoMetrics, relativeTime, toCcpoRow } from "@/lib/reportMapper";
 import { formatStation } from "@/lib/ccpoStations";
-
-const CCPO_STATUS_OPTIONS = [
-  { value: "submitted", label: "Submitted (Pending Verify)" },
-  { value: "pending_verification", label: "Pending Verification" },
-  { value: "verified", label: "Verified" },
-  { value: "forwarded", label: "Forwarded to CCPO" },
-  { value: "resolved", label: "Resolved" },
-];
 
 export default function CCPODashboardView({ mode = "officer" }) {
   const router = useRouter();
@@ -47,7 +39,6 @@ export default function CCPODashboardView({ mode = "officer" }) {
 
   const [previewPhoto, setPreviewPhoto] = useState(null);
   const [inspectId, setInspectId] = useState(null);
-  const [statusDraft, setStatusDraft] = useState({ status: "submitted", flagged: false, note: "" });
   const [inspectBusy, setInspectBusy] = useState(false);
   const [toast, setToast] = useState("");
   const [coordination, setCoordination] = useState([]);
@@ -79,17 +70,29 @@ export default function CCPODashboardView({ mode = "officer" }) {
     return (allReports || liveReports || []).find((r) => r.id === inspectId) || null;
   }, [inspectId, allReports, liveReports]);
 
-  useEffect(() => {
-    if (!inspectedReport) return;
-    const validStatus = CCPO_STATUS_OPTIONS.some((o) => o.value === inspectedReport.status)
-      ? inspectedReport.status
-      : "submitted";
-    setStatusDraft({
-      status: validStatus,
-      flagged: Boolean(inspectedReport.flagged),
-      note: inspectedReport.statusNote || "",
-    });
-  }, [inspectedReport?.id, inspectedReport?.status, inspectedReport?.flagged, inspectedReport?.statusNote]);
+  const inspectedMatches = useMemo(() => {
+    if (!inspectedReport) return [];
+    const pool = allReports || liveReports || [];
+    return (matches || [])
+      .filter(
+        (m) =>
+          (m.missingReportId === inspectedReport.id ||
+            m.sightingReportId === inspectedReport.id) &&
+          (m.status === "confirmed" || m.matchTier !== "hidden" || (m.confidence || 0) >= 70)
+      )
+      .map((m) => ({
+        match: m,
+        other:
+          pool.find(
+            (r) =>
+              r.id ===
+              (m.missingReportId === inspectedReport.id
+                ? m.sightingReportId
+                : m.missingReportId)
+          ) || null,
+      }))
+      .sort((a, b) => (b.match.confidence || 0) - (a.match.confidence || 0));
+  }, [inspectedReport, matches, allReports, liveReports]);
 
   async function runInspectAction(fn, successMsg) {
     if (inspectBusy) return;
@@ -748,78 +751,135 @@ export default function CCPODashboardView({ mode = "officer" }) {
               );
             })()}
 
-            {/* Direct Status Control */}
-            <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-4 space-y-3 text-xs">
-              <div className="font-extrabold text-[#0B2240]">Modify Report Status</div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Status</label>
-                  <select
-                    value={statusDraft.status}
-                    onChange={(e) => setStatusDraft((d) => ({ ...d, status: e.target.value }))}
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
-                  >
-                    {CCPO_STATUS_OPTIONS.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                    Note (optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={statusDraft.note}
-                    onChange={(e) => setStatusDraft((d) => ({ ...d, note: e.target.value }))}
-                    placeholder="Ex. Verified by CCPO desk"
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
-                  />
+            {/* AI Match Details (matching Barangay Admin) */}
+            <div className="rounded-xl border border-slate-200/80 p-4 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                  AI Match Results &amp; Details ({inspectedMatches.length})
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                  <span className="px-1.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200">
+                    &lt;70% Low
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                    70–84% Possible
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    85%+ High
+                  </span>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={statusDraft.flagged}
-                    onChange={(e) => setStatusDraft((d) => ({ ...d, flagged: e.target.checked }))}
-                    className="rounded border-slate-300"
-                  />
-                  Mark as Flagged
-                </label>
-                <div className="flex items-center gap-2">
-                  <Link
-                    href={`/case-status?id=${inspectedReport.id}`}
-                    className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:border-[#1967D2] font-bold text-xs"
-                  >
-                    Case Page →
-                  </Link>
-                  <button
-                    type="button"
-                    disabled={inspectBusy}
-                    onClick={() =>
-                      runInspectAction(
-                        () =>
-                          setReportStatus(
-                            inspectedReport.id,
-                            {
-                              status: statusDraft.status,
-                              flagged: statusDraft.flagged,
-                              note: statusDraft.note,
-                            },
-                            actor,
-                            inspectedReport
-                          ),
-                        `Updated status for ${inspectedReport.caseCode} to ${statusDraft.status}.`
-                      )
-                    }
-                    className="px-4 py-2 rounded-xl bg-[#1967D2] hover:bg-[#1454B0] disabled:opacity-50 text-white font-bold text-xs cursor-pointer"
-                  >
-                    Save Status
-                  </button>
+
+              {inspectedMatches.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  {inspectBusy
+                    ? "Scanning…"
+                    : inspectedReport.aiScan?.scannedAt
+                    ? "No likely match saved yet (candidates below 70% are hidden unless reporter-linked). Press ✨ AI Scan to re-check."
+                    : "Not scanned yet. Press ✨ AI Scan above to compare this report with DeepFace (80/20)."}
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {inspectedMatches.map(({ match, other }) => {
+                    const style = matchLikelihoodStyle(match.confidence, match.status);
+                    const formula =
+                      match.formula ||
+                      `0.80 × ${match.facialScore ?? 0}% (Face) + 0.20 × ${match.textScore ?? 0}% (Description)`;
+                    return (
+                      <div key={match.id} className="space-y-2.5 pb-3 border-b border-slate-100 last:border-b-0 last:pb-0">
+                        <div className={`${style.banner} border rounded-xl px-4 py-3 flex items-center justify-between gap-3`}>
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className={`w-2.5 h-2.5 rounded-full ${style.dot} shrink-0`} />
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className={`${style.title} font-extrabold text-xs`}>
+                                  AI Match (80% Face + 20% Description)
+                                </span>
+                                <span className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${style.badge}`}>
+                                  {style.label}
+                                </span>
+                                {match.nameConflict && (
+                                  <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-red-100 text-red-800 border border-red-300">
+                                    ⚠ Name conflict – check
+                                  </span>
+                                )}
+                              </div>
+                              <div className={`text-[11px] ${style.sub} mt-0.5 break-words`}>
+                                {formula}
+                              </div>
+                            </div>
+                          </div>
+                          <div className={`text-xl font-head font-extrabold ${style.scoreText} shrink-0`}>
+                            {match.confidence}%
+                          </div>
+                        </div>
+
+                        {Array.isArray(match.matchedAttributes) && match.matchedAttributes.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {match.matchedAttributes.map((attr, i) => (
+                              <span
+                                key={i}
+                                className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200"
+                              >
+                                {attr}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                          <div className="flex items-center gap-2 min-w-0">
+                            {other?.photoUrl ? (
+                              <img
+                                src={other.photoUrl}
+                                alt={other.name || "Match"}
+                                className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-8 h-8 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center font-extrabold text-[10px] text-[#0B2240] shrink-0">
+                                {(other?.name || "??").slice(0, 2).toUpperCase()}
+                              </div>
+                            )}
+                            <div className="min-w-0 text-xs">
+                              <div className="font-bold text-[#0B2240] truncate">
+                                {other?.name || "Unknown"}{" "}
+                                <span className="font-medium text-slate-400">
+                                  · {other?.type === "sighting" ? "Sighting" : "Missing"} report
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-400 truncate">
+                                Brgy. {other?.barangay || "Cebu City"} · {other?.location || "—"}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <Link
+                              href={`/match-alert?id=${match.id}`}
+                              className="text-xs font-bold text-white bg-[#1967D2] hover:bg-[#1454B0] px-3 py-1.5 rounded-lg transition-colors"
+                            >
+                              View AI Details →
+                            </Link>
+                            <Link
+                              href="/ccpo/alerts"
+                              className="text-xs font-bold text-[#0B2240] bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg transition-colors"
+                            >
+                              FISWG Alerts
+                            </Link>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
+              )}
+
+              <div className="pt-2 border-t border-slate-100 flex justify-end">
+                <Link
+                  href={`/case-status?id=${inspectedReport.id}`}
+                  className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs"
+                >
+                  Open Case Page →
+                </Link>
               </div>
             </div>
           </div>
