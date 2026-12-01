@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import CCPOShell from "@/components/CCPOShell";
 import { useAuth } from "@/components/AuthProvider";
-import { createCcpoOfficerAccount, friendlyAuthError } from "@/lib/auth";
+import { createCcpoOfficerAccount, friendlyAuthError, updateStaffCredentials } from "@/lib/auth";
 import { formatStation } from "@/lib/ccpoStations";
 import { NameFields, ContactInput } from "@/components/ui/PersonFields";
 import PasswordInput from "@/components/ui/PasswordInput";
@@ -182,20 +182,33 @@ export default function CCPOStationStaffPage() {
     }
     setBusy(true);
     try {
-      await updateCcpoOfficerAccount(
-        editing.uid,
-        {
-          firstName: editing.firstName,
-          middleName: editing.middleName,
-          lastName: editing.lastName,
-          rank: editing.rank.trim(),
-          badgeNumber: editing.badgeNumber.trim(),
-          contactNumber: editing.contactNumber.trim(),
-          status: editing.status,
-        },
-        actor
+      const profilePatch = {
+        firstName: editing.firstName,
+        middleName: editing.middleName,
+        lastName: editing.lastName,
+        name: composeFullName(editing),
+        rank: editing.rank.trim(),
+        badgeNumber: editing.badgeNumber.trim(),
+        contactNumber: editing.contactNumber.trim(),
+        status: editing.status,
+      };
+      const credRes = await updateStaffCredentials({
+        uid: editing.uid,
+        oldEmail: editing.originalEmail || "",
+        newEmail: editing.email || "",
+        newPassword: editing.newPassword || "",
+        profilePatch,
+      });
+      if (!credRes.migrated) {
+        await updateCcpoOfficerAccount(editing.uid, profilePatch, actor);
+      }
+      showToast(
+        credRes.migrated
+          ? `Updated ${composeFullName(editing)} with new login (${credRes.email}) & password.`
+          : credRes.resetEmailSent
+          ? `Updated ${composeFullName(editing)} and sent a password reset link to ${credRes.email}.`
+          : `Updated account for ${composeFullName(editing)}.`
       );
-      showToast(`Updated account for ${composeFullName(editing)}.`);
       setEditing(null);
     } catch (err) {
       setError(friendlyAuthError(err) || "Could not update officer account.");
@@ -272,6 +285,30 @@ export default function CCPOStationStaffPage() {
                   value={editing}
                   onChange={(parts) => setEditing((prev) => ({ ...prev, ...parts }))}
                 />
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Username or Official Email
+                  </label>
+                  <input
+                    type="text"
+                    value={editing.email || ""}
+                    onChange={(e) => setEditing({ ...editing, email: e.target.value })}
+                    placeholder="Ex. station4.officer1"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    New Password (optional)
+                  </label>
+                  <PasswordInput
+                    value={editing.newPassword || ""}
+                    onChange={(e) => setEditing({ ...editing, newPassword: e.target.value })}
+                    placeholder="Leave blank to keep current password (min. 6 chars)"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
+                  />
+                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs font-bold text-slate-700 mb-1">Rank</label>
@@ -473,6 +510,9 @@ export default function CCPOStationStaffPage() {
                               setEditing({
                                 uid: member.uid,
                                 ...nameParts(member),
+                                email: member.email || "",
+                                originalEmail: member.email || "",
+                                newPassword: "",
                                 rank: member.rank || "Police Officer",
                                 badgeNumber: member.badgeNumber || "",
                                 contactNumber: member.contactNumber || "",

@@ -252,7 +252,7 @@ export default function CCPODashboardView({ mode = "officer" }) {
             {metrics.aiMatchesPending}
           </div>
           <span className="inline-flex items-center text-[11px] font-bold px-2.5 py-0.5 rounded-full border bg-slate-50 text-slate-500 border-slate-200">
-            Awaiting FISWG review
+            Awaiting official review
           </span>
         </Link>
 
@@ -916,7 +916,7 @@ export default function CCPODashboardView({ mode = "officer" }) {
                               href="/ccpo/alerts"
                               className="text-xs font-bold text-[#0B2240] bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-lg transition-colors"
                             >
-                              FISWG Alerts
+                              CCPO Alerts
                             </Link>
                           </div>
                         </div>

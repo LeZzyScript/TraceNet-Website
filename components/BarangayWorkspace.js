@@ -10,6 +10,7 @@ import {
   BARANGAY_EMAIL_DOMAIN,
   createBarangayStaffAccount,
   friendlyAuthError,
+  updateStaffCredentials,
 } from "@/lib/auth";
 import {
   acknowledgeInterAgencyAlert,
@@ -869,19 +870,32 @@ export default function BarangayWorkspace({ mode = "worker" }) {
     }
     setBusy(true);
     try {
-      await updateBarangayStaffAccount(
-        editingStaff.uid,
-        {
-          firstName: editingStaff.firstName,
-          middleName: editingStaff.middleName,
-          lastName: editingStaff.lastName,
-          position: editingStaff.position.trim(),
-          contactNumber: editingStaff.contactNumber.trim(),
-          status: editingStaff.status,
-        },
-        actor
+      const profilePatch = {
+        firstName: editingStaff.firstName,
+        middleName: editingStaff.middleName,
+        lastName: editingStaff.lastName,
+        name: composeFullName(editingStaff),
+        position: editingStaff.position.trim(),
+        contactNumber: editingStaff.contactNumber.trim(),
+        status: editingStaff.status,
+      };
+      const credRes = await updateStaffCredentials({
+        uid: editingStaff.uid,
+        oldEmail: editingStaff.originalEmail || "",
+        newEmail: editingStaff.email || "",
+        newPassword: editingStaff.newPassword || "",
+        profilePatch,
+      });
+      if (!credRes.migrated) {
+        await updateBarangayStaffAccount(editingStaff.uid, profilePatch, actor);
+      }
+      showNotification(
+        credRes.migrated
+          ? `Updated ${composeFullName(editingStaff)} with new login (${credRes.email}) & password.`
+          : credRes.resetEmailSent
+          ? `Updated ${composeFullName(editingStaff)} and sent a password reset link to ${credRes.email}.`
+          : `Updated account for ${composeFullName(editingStaff)}.`
       );
-      showNotification(`Updated account for ${composeFullName(editingStaff)}.`);
       setEditingStaff(null);
     } catch (err) {
       setStaffError(friendlyAuthError(err) || "Could not update staff account.");
@@ -2326,6 +2340,30 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                   onChange={(parts) => setEditingStaff((prev) => ({ ...prev, ...parts }))}
                 />
                 <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Username or Official Email
+                  </label>
+                  <input
+                    type="text"
+                    value={editingStaff.email || ""}
+                    onChange={(e) => setEditingStaff({ ...editingStaff, email: e.target.value })}
+                    placeholder={`Ex. worker1@${BARANGAY_EMAIL_DOMAIN}`}
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    New Password (optional)
+                  </label>
+                  <PasswordInput
+                    value={editingStaff.newPassword || ""}
+                    onChange={(e) => setEditingStaff({ ...editingStaff, newPassword: e.target.value })}
+                    placeholder="Leave blank to keep current password (min. 6 chars)"
+                    className="w-full rounded-xl border border-slate-200 px-3.5 py-2 text-xs"
+                  />
+                </div>
+                <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Position</label>
                   <input
                     type="text"
@@ -2490,6 +2528,9 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                               setEditingStaff({
                                 uid: member.uid,
                                 ...nameParts(member),
+                                email: member.email || "",
+                                originalEmail: member.email || "",
+                                newPassword: "",
                                 position: member.position || "Barangay Desk Officer",
                                 contactNumber: member.contactNumber || "",
                                 status: isSuspended ? "suspended" : "active",
