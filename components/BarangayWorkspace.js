@@ -691,11 +691,13 @@ export default function BarangayWorkspace({ mode = "worker" }) {
     try {
       let totalCreated = 0;
       const existing = [...matches];
+      // Scan both open missing reports AND open sightings in this barangay against
+      // ALL open opposite-type reports citywide (regardless of barangay).
       const targets = scopedReports.filter(
-        (r) => r.type === "missing" && r.status !== "resolved" && r.status !== "dismissed"
+        (r) => r.status !== "resolved" && r.status !== "dismissed"
       );
       if (targets.length === 0) {
-        showNotification("No open missing-person reports to scan.");
+        showNotification("No open reports to scan.");
         return;
       }
       for (const target of targets) {
