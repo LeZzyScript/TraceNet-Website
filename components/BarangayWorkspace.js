@@ -22,6 +22,7 @@ import {
   flagReport,
   forwardReport,
   publishAnnouncement,
+  rerunDeepFaceForMatch,
   reviewMatch,
   runAiScanAndPersistMatches,
   setReportStatus,
@@ -100,6 +101,11 @@ function AiMatchBanner({ match, compact = false }) {
             <span className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border ${style.badge}`}>
               {style.label}
             </span>
+            {match.faceVerified !== true && (
+              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
+                NLP Only · DeepFace Pending
+              </span>
+            )}
             {match.nameConflict && (
               <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-red-100 text-red-800 border border-red-300">
                 ⚠ Name conflict – check
@@ -706,6 +712,27 @@ export default function BarangayWorkspace({ mode = "worker" }) {
         escalateMatchToCcpo(item.match, item.missingReport, item.sightingReport, actor, note),
       success: `Match sent to ${routed.station.short} for FISWG review.`,
     });
+  }
+
+  async function handleRerunDeepFace(item) {
+    if (!item?.match || !live || busy) return;
+    setBusy(true);
+    try {
+      const res = await rerunDeepFaceForMatch(
+        item.match,
+        item.missingReport,
+        item.sightingReport
+      );
+      showNotification(
+        res.upgraded
+          ? `✓ DeepFace 80/20 updated: ${res.confidence}% (${res.facialScore}% Face + ${res.textScore}% Text).`
+          : `Re-checked pair (${res.confidence}% NLP) — ${res.flags?.[0] || "DeepFace embeddings not yet available on one of the photos"}.`
+      );
+    } catch (e) {
+      showNotification(e?.message || "Could not re-run DeepFace right now.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function handleRunAiScanForReport(docId) {
@@ -1620,7 +1647,19 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                                           </div>
                                         </div>
                                       </div>
-                                      <div className="flex items-center gap-2 shrink-0">
+                                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                        {item.match.faceVerified !== true &&
+                                          item.missingReport?.status !== "resolved" && (
+                                            <button
+                                              type="button"
+                                              disabled={busy}
+                                              onClick={() => handleRerunDeepFace(item)}
+                                              title="Re-run AI (DeepFace 80/20) between this Missing and Sighting report"
+                                              className="text-xs font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 disabled:opacity-50 px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
+                                            >
+                                              🔄 Re-run AI (DeepFace)
+                                            </button>
+                                          )}
                                         {item.missingReport?.status !== "resolved" && (
                                           <button
                                             type="button"
@@ -1871,6 +1910,22 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                 {selectedAlertItem && (
                   <div className="space-y-4">
                     <AiMatchBanner match={selectedAlertItem.match} />
+                    {selectedAlertItem.match.faceVerified !== true &&
+                      selectedAlertItem.missingReport?.status !== "resolved" && (
+                        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                          <span className="text-xs font-semibold text-amber-900">
+                            This match was evaluated without DeepFace (NLP only). Re-run AI now to score both Missing &amp; Sighting photos with DeepFace (80/20).
+                          </span>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => handleRerunDeepFace(selectedAlertItem)}
+                            className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer shrink-0"
+                          >
+                            {busy ? "Running…" : "🔄 Re-run AI (DeepFace)"}
+                          </button>
+                        </div>
+                      )}
 
                     <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-5">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

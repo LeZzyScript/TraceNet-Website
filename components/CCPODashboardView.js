@@ -11,6 +11,7 @@ import {
   dispatchInterAgencyAlert,
   flagReport,
   forwardReport,
+  rerunDeepFaceForMatch,
   resolveReport,
   runAiScanAndPersistMatches,
   subscribeInterAgencyAlerts,
@@ -852,7 +853,35 @@ export default function CCPODashboardView({ mode = "officer" }) {
                               </div>
                             </div>
                           </div>
-                          <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {match.faceVerified !== true &&
+                              inspectedReport.status !== "resolved" && (
+                                <button
+                                  type="button"
+                                  disabled={inspectBusy}
+                                  onClick={() =>
+                                    runInspectAction(async () => {
+                                      const missingRep =
+                                        inspectedReport.type === "missing" ? inspectedReport : other;
+                                      const sightingRep =
+                                        inspectedReport.type === "sighting" ? inspectedReport : other;
+                                      const res = await rerunDeepFaceForMatch(
+                                        match,
+                                        missingRep,
+                                        sightingRep
+                                      );
+                                      showToast(
+                                        res.upgraded
+                                          ? `✓ DeepFace 80/20 updated: ${res.confidence}% (${res.facialScore}% Face + ${res.textScore}% Text).`
+                                          : `Re-checked pair (${res.confidence}% NLP) — ${res.flags?.[0] || "DeepFace embeddings not yet ready"}.`
+                                      );
+                                    }, "DeepFace re-check complete.")
+                                  }
+                                  className="text-xs font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 disabled:opacity-50 px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
+                                >
+                                  🔄 Re-run AI (DeepFace)
+                                </button>
+                              )}
                             <Link
                               href={`/match-alert?id=${match.id}`}
                               className="text-xs font-bold text-white bg-[#1967D2] hover:bg-[#1454B0] px-3 py-1.5 rounded-lg transition-colors"
