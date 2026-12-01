@@ -31,6 +31,7 @@ export default function CCPOCasesPage() {
   const myStation = formatStation(profile?.station, "");
   const hasStation = myStation.number != null;
   const [scope, setScope] = useState("citywide");
+  const [stationPriorityOnly, setStationPriorityOnly] = useState(false);
   const [stationOfficers, setStationOfficers] = useState([]);
   const [previewPhoto, setPreviewPhoto] = useState(null);
 
@@ -136,15 +137,17 @@ export default function CCPOCasesPage() {
     }
   }
 
-  // "My station" = reports barangays forwarded to this station's jurisdiction.
+  // Station Priority overrides all scope/tab filters to show only the designated station's cases.
   const cases = useMemo(() => {
     if (!live) return [];
     const scoped =
-      hasStation && scope === "station"
-        ? liveReports.filter((r) => isReportForStation(r, profile?.station))
+      hasStation && (stationPriorityOnly || scope === "station")
+        ? liveReports.filter((r) =>
+            isReportForStation(r, profile?.station, { includeJurisdiction: true })
+          )
         : liveReports;
     return scoped.map((r) => toCcpoRow(r, matchByReport.get(r.id)));
-  }, [live, liveReports, matchByReport, hasStation, scope, profile?.station]);
+  }, [live, liveReports, matchByReport, hasStation, scope, stationPriorityOnly, profile?.station]);
 
   const counts = {
     active: cases.filter((c) => c.category === "active").length,
@@ -215,26 +218,43 @@ export default function CCPOCasesPage() {
       )}
       {hasStation && (
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
-          <div className="inline-flex bg-slate-100/80 p-1 rounded-xl">
-            {[
-              { id: "citywide", label: "Citywide (All Cases)" },
-              { id: "station", label: `${myStation.short} inbox` },
-            ].map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => setScope(s.id)}
-                className={`px-3.5 py-1.5 rounded-lg font-bold cursor-pointer ${
-                  scope === s.id ? "bg-[#0B2240] text-white" : "text-slate-600 hover:bg-white/60"
-                }`}
-              >
-                {s.label}
-              </button>
-            ))}
-          </div>
+          <button
+            type="button"
+            onClick={() => setStationPriorityOnly((v) => !v)}
+            className={`px-3.5 py-2 rounded-xl font-extrabold border transition-colors cursor-pointer ${
+              stationPriorityOnly
+                ? "bg-amber-500 text-white border-amber-600 shadow-xs"
+                : "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
+            }`}
+          >
+            {stationPriorityOnly
+              ? `★ Station Priority ON (${myStation.short} Only)`
+              : `☆ Station Priority (${myStation.short} Only)`}
+          </button>
+          {!stationPriorityOnly && (
+            <div className="inline-flex bg-slate-100/80 p-1 rounded-xl">
+              {[
+                { id: "citywide", label: "Citywide (All Cases)" },
+                { id: "station", label: `${myStation.short} inbox` },
+              ].map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setScope(s.id)}
+                  className={`px-3.5 py-1.5 rounded-lg font-bold cursor-pointer ${
+                    scope === s.id ? "bg-[#0B2240] text-white" : "text-slate-600 hover:bg-white/60"
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          )}
           <span className="text-slate-500">
-            {scope === "station"
-              ? `Cases barangays forwarded to ${myStation.short} (${myStation.street}) by jurisdiction.`
+            {stationPriorityOnly
+              ? `Priority lock active — only ${myStation.short} (${myStation.street}) cases appear regardless of filter.`
+              : scope === "station"
+              ? `Cases routed to ${myStation.short} (${myStation.street}) by jurisdiction.`
               : "All reports across Cebu City."}
           </span>
         </div>

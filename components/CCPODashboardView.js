@@ -18,7 +18,7 @@ import {
 } from "@/lib/liveData";
 import { matchLikelihoodStyle } from "@/lib/aiMatcher";
 import { ccpoMetrics, relativeTime, toCcpoRow } from "@/lib/reportMapper";
-import { formatStation } from "@/lib/ccpoStations";
+import { formatStation, isReportForStation } from "@/lib/ccpoStations";
 
 export default function CCPODashboardView({ mode = "officer" }) {
   const router = useRouter();
@@ -41,6 +41,7 @@ export default function CCPODashboardView({ mode = "officer" }) {
   const [previewPhoto, setPreviewPhoto] = useState(null);
   const [inspectId, setInspectId] = useState(null);
   const [inspectBusy, setInspectBusy] = useState(false);
+  const [stationPriorityOnly, setStationPriorityOnly] = useState(false);
   const [toast, setToast] = useState("");
   const [coordination, setCoordination] = useState([]);
   const [dispatchBusy, setDispatchBusy] = useState(false);
@@ -108,10 +109,19 @@ export default function CCPODashboardView({ mode = "officer" }) {
     }
   }
 
-  const liveRows = useMemo(
-    () => (live ? liveReports.map((r) => toCcpoRow(r, matchByReport.get(r.id))) : []),
-    [live, liveReports, matchByReport]
-  );
+  const station = formatStation(profile?.station);
+  const hasStation = station.number != null;
+
+  const liveRows = useMemo(() => {
+    if (!live) return [];
+    const scoped =
+      hasStation && stationPriorityOnly
+        ? liveReports.filter((r) =>
+            isReportForStation(r, profile?.station, { includeJurisdiction: true })
+          )
+        : liveReports;
+    return scoped.map((r) => toCcpoRow(r, matchByReport.get(r.id)));
+  }, [live, liveReports, matchByReport, hasStation, stationPriorityOnly, profile?.station]);
 
   const metrics = useMemo(() => ccpoMetrics(liveRows), [liveRows]);
   const liveCases = liveRows.slice(0, 6);
@@ -182,7 +192,6 @@ export default function CCPODashboardView({ mode = "officer" }) {
     );
   }
 
-  const station = formatStation(profile?.station);
   const stationPlace = [station.street, station.area].filter((v, i, a) => v && a.indexOf(v) === i).join(", ");
 
   return (
@@ -321,6 +330,21 @@ export default function CCPODashboardView({ mode = "officer" }) {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
+            {hasStation && (
+              <button
+                type="button"
+                onClick={() => setStationPriorityOnly((v) => !v)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-extrabold border transition-colors cursor-pointer ${
+                  stationPriorityOnly
+                    ? "bg-amber-500 text-white border-amber-600 shadow-xs"
+                    : "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
+                }`}
+              >
+                {stationPriorityOnly
+                  ? `★ Priority: ${station.short} Only`
+                  : `☆ Station Priority (${station.short})`}
+              </button>
+            )}
             <Link
               href="/report-missing"
               className="px-3 py-1.5 rounded-lg bg-[#1967D2] hover:bg-[#1454B0] text-white text-xs font-bold shadow-xs"
