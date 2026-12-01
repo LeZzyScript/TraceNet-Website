@@ -7,12 +7,25 @@ import CCPOShell from "@/components/CCPOShell";
 import DataModeBanner from "@/components/DataModeBanner";
 import { useLiveCases } from "@/lib/useLiveCases";
 import {
+  approveReport,
   dispatchInterAgencyAlert,
-  subscribeCcpoStaff,
+  flagReport,
+  forwardReport,
+  resolveReport,
+  runAiScanAndPersistMatches,
+  setReportStatus,
   subscribeInterAgencyAlerts,
 } from "@/lib/liveData";
 import { ccpoMetrics, relativeTime, toCcpoRow } from "@/lib/reportMapper";
 import { formatStation } from "@/lib/ccpoStations";
+
+const CCPO_STATUS_OPTIONS = [
+  { value: "submitted", label: "Submitted (Pending Verify)" },
+  { value: "pending_verification", label: "Pending Verification" },
+  { value: "verified", label: "Verified" },
+  { value: "forwarded", label: "Forwarded to CCPO" },
+  { value: "resolved", label: "Resolved" },
+];
 
 export default function CCPODashboardView({ mode = "officer" }) {
   const router = useRouter();
@@ -27,11 +40,16 @@ export default function CCPODashboardView({ mode = "officer" }) {
     profile,
     role,
     reports: liveReports,
+    allReports,
+    matches,
     matchByReport,
   } = useLiveCases(isAdminPortal ? ["ccpo_admin"] : ["ccpo_admin", "ccpo_officer"]);
 
-  const [stationOfficers, setStationOfficers] = useState([]);
   const [previewPhoto, setPreviewPhoto] = useState(null);
+  const [inspectId, setInspectId] = useState(null);
+  const [statusDraft, setStatusDraft] = useState({ status: "submitted", flagged: false, note: "" });
+  const [inspectBusy, setInspectBusy] = useState(false);
+  const [toast, setToast] = useState("");
   const [coordination, setCoordination] = useState([]);
   const [dispatchBusy, setDispatchBusy] = useState(false);
   const [showDispatchModal, setShowDispatchModal] = useState(false);
@@ -41,23 +59,50 @@ export default function CCPODashboardView({ mode = "officer" }) {
     "Deploy patrol unit and coordinate with barangay desk for immediate verification."
   );
 
+  const actor = user
+    ? { uid: user.uid, name: profile?.name || user.displayName || user.email, station: profile?.station || "" }
+    : null;
+
+  function showToast(msg) {
+    setToast(msg);
+    setTimeout(() => setToast(""), 3500);
+  }
+
   useEffect(() => {
     if (!isAdminPortal && configured && !authLoading && role === "ccpo_admin") {
       router.replace("/ccpo/admin");
     }
   }, [isAdminPortal, configured, authLoading, role, router]);
 
+  const inspectedReport = useMemo(() => {
+    if (!inspectId) return null;
+    return (allReports || liveReports || []).find((r) => r.id === inspectId) || null;
+  }, [inspectId, allReports, liveReports]);
+
   useEffect(() => {
-    if (!live || !isAdminPortal || !profile?.station) {
-      setStationOfficers([]);
-      return undefined;
+    if (!inspectedReport) return;
+    const validStatus = CCPO_STATUS_OPTIONS.some((o) => o.value === inspectedReport.status)
+      ? inspectedReport.status
+      : "submitted";
+    setStatusDraft({
+      status: validStatus,
+      flagged: Boolean(inspectedReport.flagged),
+      note: inspectedReport.statusNote || "",
+    });
+  }, [inspectedReport?.id, inspectedReport?.status, inspectedReport?.flagged, inspectedReport?.statusNote]);
+
+  async function runInspectAction(fn, successMsg) {
+    if (inspectBusy) return;
+    setInspectBusy(true);
+    try {
+      await fn();
+      showToast(successMsg);
+    } catch (e) {
+      showToast(e?.message || "Could not update report.");
+    } finally {
+      setInspectBusy(false);
     }
-    return subscribeCcpoStaff(
-      profile.station,
-      (rows) => setStationOfficers(rows),
-      () => setStationOfficers([])
-    );
-  }, [live, isAdminPortal, profile?.station]);
+  }
 
   const liveRows = useMemo(
     () => (live ? liveReports.map((r) => toCcpoRow(r, matchByReport.get(r.id))) : []),
@@ -155,11 +200,13 @@ export default function CCPODashboardView({ mode = "officer" }) {
         loginHref="/ccpo/login"
       />
 
-      <div
-        className={`grid grid-cols-1 sm:grid-cols-2 ${
-          isAdminPortal ? "lg:grid-cols-5" : "lg:grid-cols-4"
-        } gap-4 mb-6`}
-      >
+      {toast && (
+        <div className="fixed bottom-20 lg:bottom-5 right-5 z-50 bg-[#0B2240] text-white text-xs font-bold px-4 py-3 rounded-xl shadow-lg border border-[#1967D2] max-w-[90vw]">
+          {toast}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         <Link
           href="/ccpo/cases"
           className="bg-white border border-slate-200/80 hover:border-rose-300 rounded-2xl p-5 shadow-xs hover:shadow-md transition-all block"
@@ -231,26 +278,6 @@ export default function CCPODashboardView({ mode = "officer" }) {
             Closed cases
           </span>
         </Link>
-
-        {isAdminPortal && (
-          <Link
-            href="/ccpo/staff"
-            className="bg-white border border-indigo-200/80 hover:border-indigo-400 rounded-2xl p-5 shadow-xs hover:shadow-md transition-all block"
-          >
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-semibold text-slate-500">Station Officers</span>
-              <span className="w-8 h-8 rounded-xl bg-indigo-50 text-indigo-700 flex items-center justify-center text-sm">
-                👮
-              </span>
-            </div>
-            <div className="text-3xl font-head font-extrabold tracking-tight mb-2 text-indigo-700">
-              {stationOfficers.length}
-            </div>
-            <span className="inline-flex items-center text-[11px] font-bold px-2.5 py-0.5 rounded-full border bg-indigo-50 text-indigo-700 border-indigo-200">
-              Manage officers →
-            </span>
-          </Link>
-        )}
       </div>
 
       {live && overdue && (
@@ -296,14 +323,6 @@ export default function CCPODashboardView({ mode = "officer" }) {
             >
               + Report Missing
             </Link>
-            {isAdminPortal && (
-              <Link
-                href="/ccpo/staff"
-                className="px-3 py-1.5 rounded-lg bg-[#0B2240] hover:bg-[#16355D] text-white text-xs font-bold"
-              >
-                + Manage Officers
-              </Link>
-            )}
             <Link
               href="/ccpo/cases"
               className="text-xs font-bold text-[#1967D2] hover:text-[#1454B0] inline-flex items-center gap-1"
@@ -353,13 +372,14 @@ export default function CCPODashboardView({ mode = "officer" }) {
                         </div>
                       )}
                       <div>
-                        <Link
-                          href="/ccpo/cases"
-                          className="font-bold text-slate-900 hover:text-[#1967D2] block"
+                        <button
+                          type="button"
+                          onClick={() => setInspectId(c.docId)}
+                          className="font-bold text-slate-900 hover:text-[#1967D2] block text-left cursor-pointer"
                         >
                           {c.name}{" "}
                           <span className="text-slate-400 font-normal text-[11px]">({c.id})</span>
-                        </Link>
+                        </button>
                         <span className="text-[11px] text-slate-400">{c.subtext}</span>
                       </div>
                     </div>
@@ -390,12 +410,13 @@ export default function CCPODashboardView({ mode = "officer" }) {
                     )}
                   </td>
                   <td className="py-3.5 px-5 text-right">
-                    <Link
-                      href="/ccpo/cases"
-                      className="inline-flex items-center px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-[#1967D2] text-slate-700 hover:text-white font-bold text-xs transition-colors"
+                    <button
+                      type="button"
+                      onClick={() => setInspectId(c.docId)}
+                      className="inline-flex items-center px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-[#1967D2] text-slate-700 hover:text-white font-bold text-xs transition-colors cursor-pointer"
                     >
                       Inspect →
-                    </Link>
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -500,6 +521,306 @@ export default function CCPODashboardView({ mode = "officer" }) {
                 alt={previewPhoto.name}
                 className="max-h-[70vh] w-auto object-contain"
               />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {inspectedReport && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+          onClick={() => setInspectId(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-5 sm:p-6 border border-slate-200 space-y-5 my-8 max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span
+                    className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
+                      inspectedReport.type === "sighting"
+                        ? "bg-teal-50 text-teal-700 border border-teal-200"
+                        : "bg-rose-50 text-rose-700 border border-rose-200"
+                    }`}
+                  >
+                    {inspectedReport.type === "sighting" ? "Found / Sighting" : "Missing Person"}
+                  </span>
+                  <span className="font-mono text-[11px] font-bold text-slate-400">
+                    {inspectedReport.caseCode}
+                  </span>
+                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                    {inspectedReport.status}
+                  </span>
+                  {inspectedReport.flagged && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">
+                      ⚑ Flagged
+                    </span>
+                  )}
+                </div>
+                <h3 className="font-head font-extrabold text-lg text-[#0B2240] mt-1">
+                  {inspectedReport.name}
+                  {inspectedReport.age ? `, ${inspectedReport.age}` : ""}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectId(null)}
+                className="w-8 h-8 rounded-lg bg-slate-100 text-slate-600 hover:text-slate-900 font-bold text-xs cursor-pointer shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-5">
+              <div className="w-32 h-36 rounded-2xl bg-slate-100 border border-slate-200 overflow-hidden shrink-0 mx-auto sm:mx-0 flex items-center justify-center">
+                {inspectedReport.photoUrl ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewPhoto({
+                        url: inspectedReport.photoUrl,
+                        name: inspectedReport.name,
+                        id: inspectedReport.caseCode,
+                      })
+                    }
+                    className="w-full h-full cursor-zoom-in"
+                    title="Click to enlarge photo"
+                  >
+                    <img
+                      src={inspectedReport.photoUrl}
+                      alt={inspectedReport.name}
+                      className="w-full h-full object-cover"
+                    />
+                  </button>
+                ) : (
+                  <span className="text-xs font-bold text-slate-400">No photo</span>
+                )}
+              </div>
+
+              <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-xs">
+                <div>
+                  <span className="text-slate-400 font-medium">Age / Sex: </span>
+                  <span className="font-bold text-slate-800">
+                    {inspectedReport.age || "Unknown"} · {inspectedReport.sex || "Unspecified"}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 font-medium">Barangay: </span>
+                  <span className="font-bold text-slate-800">
+                    Brgy. {inspectedReport.barangay || "Cebu City"}
+                  </span>
+                </div>
+                <div className="sm:col-span-2">
+                  <span className="text-slate-400 font-medium">Location: </span>
+                  <span className="font-bold text-slate-800">
+                    {inspectedReport.location || "—"}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 font-medium">Event Date: </span>
+                  <span className="font-bold text-slate-800">
+                    {inspectedReport.eventDate || "—"}
+                    {inspectedReport.eventTime ? ` · ${inspectedReport.eventTime}` : ""}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 font-medium">Reporter: </span>
+                  <span className="font-bold text-slate-800">
+                    {inspectedReport.reportedByName || "Citizen"}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 font-medium">Contact: </span>
+                  <span className="font-bold text-slate-800">
+                    {inspectedReport.contactNumber || "—"}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 font-medium">Assigned Officer: </span>
+                  <span className="font-bold text-slate-800">
+                    {inspectedReport.assignedOfficer || "Unassigned"}
+                  </span>
+                </div>
+                {inspectedReport.distinguishingMarks && (
+                  <div className="sm:col-span-2">
+                    <span className="text-slate-400 font-medium">Distinguishing Marks: </span>
+                    <span className="font-bold text-slate-800">
+                      {inspectedReport.distinguishingMarks}
+                    </span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 text-xs text-slate-700 leading-relaxed">
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-1">
+                Description &amp; Circumstances
+              </div>
+              {inspectedReport.description || inspectedReport.circumstances || "No description provided."}
+            </div>
+
+            {/* Quick Workflow Controls */}
+            {(() => {
+              const raw = inspectedReport.status;
+              const isClosed = raw === "resolved" || raw === "dismissed";
+              const isVerified = raw === "verified" || raw === "forwarded" || raw === "resolved";
+              const isForwarded = raw === "forwarded" || raw === "resolved";
+              return (
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  <button
+                    type="button"
+                    disabled={inspectBusy || isVerified || isClosed}
+                    onClick={() =>
+                      runInspectAction(
+                        () => approveReport(inspectedReport.id, actor),
+                        `Verified report ${inspectedReport.caseCode}.`
+                      )
+                    }
+                    className="bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-100 disabled:text-slate-400 text-white font-bold text-[11px] py-2 px-2.5 rounded-xl cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {isVerified ? "✓ Verified" : "✓ Approve"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={inspectBusy || inspectedReport.flagged || isClosed}
+                    onClick={() =>
+                      runInspectAction(
+                        () => flagReport(inspectedReport.id, "Flagged by CCPO", actor),
+                        `Flagged report ${inspectedReport.caseCode}.`
+                      )
+                    }
+                    className="bg-rose-50 hover:bg-rose-100 disabled:bg-slate-100 disabled:text-slate-400 text-rose-700 border border-rose-200 disabled:border-slate-200 font-bold text-[11px] py-2 px-2.5 rounded-xl cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {inspectedReport.flagged ? "⚑ Flagged" : "⚑ Flag"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={inspectBusy || !isVerified || isForwarded || inspectedReport.flagged || isClosed}
+                    onClick={() =>
+                      runInspectAction(
+                        () => forwardReport(inspectedReport.id, actor, inspectedReport),
+                        `Forwarded ${inspectedReport.caseCode} to CCPO station.`
+                      )
+                    }
+                    className="bg-[#0B2240] hover:bg-[#16355D] disabled:bg-slate-100 disabled:text-slate-400 text-white font-bold text-[11px] py-2 px-2.5 rounded-xl cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {isForwarded ? "✓ Forwarded" : "Forward →"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={inspectBusy || isClosed}
+                    onClick={() =>
+                      runInspectAction(async () => {
+                        const created = await runAiScanAndPersistMatches(
+                          inspectedReport,
+                          allReports || liveReports,
+                          matches || [],
+                          70
+                        );
+                        const up = created.updatedCount || 0;
+                        showToast(
+                          created.length || up
+                            ? `AI Scan: ${created.length} new match(es)${up ? `, ${up} upgraded with DeepFace` : ""}.`
+                            : "AI Scan complete — no new candidate matches."
+                        );
+                      }, "AI Scan finished.")
+                    }
+                    className="bg-blue-50 hover:bg-blue-100 disabled:bg-slate-100 disabled:text-slate-400 text-[#1967D2] border border-blue-200 disabled:border-slate-200 font-bold text-[11px] py-2 px-2.5 rounded-xl cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    ✨ AI Scan
+                  </button>
+                  <button
+                    type="button"
+                    disabled={inspectBusy || isClosed}
+                    onClick={() =>
+                      runInspectAction(
+                        () => resolveReport(inspectedReport.id, actor),
+                        `Marked ${inspectedReport.caseCode} as resolved.`
+                      )
+                    }
+                    className="bg-teal-600 hover:bg-teal-700 disabled:bg-slate-100 disabled:text-slate-400 text-white font-bold text-[11px] py-2 px-2.5 rounded-xl cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    {raw === "resolved" ? "✓ Resolved" : "✓ Resolve"}
+                  </button>
+                </div>
+              );
+            })()}
+
+            {/* Direct Status Control */}
+            <div className="rounded-xl bg-slate-50 border border-slate-200/80 p-4 space-y-3 text-xs">
+              <div className="font-extrabold text-[#0B2240]">Modify Report Status</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">Status</label>
+                  <select
+                    value={statusDraft.status}
+                    onChange={(e) => setStatusDraft((d) => ({ ...d, status: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+                  >
+                    {CCPO_STATUS_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    Note (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={statusDraft.note}
+                    onChange={(e) => setStatusDraft((d) => ({ ...d, note: e.target.value }))}
+                    placeholder="Ex. Verified by CCPO desk"
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={statusDraft.flagged}
+                    onChange={(e) => setStatusDraft((d) => ({ ...d, flagged: e.target.checked }))}
+                    className="rounded border-slate-300"
+                  />
+                  Mark as Flagged
+                </label>
+                <div className="flex items-center gap-2">
+                  <Link
+                    href={`/case-status?id=${inspectedReport.id}`}
+                    className="px-3 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:border-[#1967D2] font-bold text-xs"
+                  >
+                    Case Page →
+                  </Link>
+                  <button
+                    type="button"
+                    disabled={inspectBusy}
+                    onClick={() =>
+                      runInspectAction(
+                        () =>
+                          setReportStatus(
+                            inspectedReport.id,
+                            {
+                              status: statusDraft.status,
+                              flagged: statusDraft.flagged,
+                              note: statusDraft.note,
+                            },
+                            actor,
+                            inspectedReport
+                          ),
+                        `Updated status for ${inspectedReport.caseCode} to ${statusDraft.status}.`
+                      )
+                    }
+                    className="px-4 py-2 rounded-xl bg-[#1967D2] hover:bg-[#1454B0] disabled:opacity-50 text-white font-bold text-xs cursor-pointer"
+                  >
+                    Save Status
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
