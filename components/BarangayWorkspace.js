@@ -754,8 +754,7 @@ export default function BarangayWorkspace({ mode = "worker" }) {
         contactNumber: "",
       });
       showNotification(
-        `Created Barangay Worker account (${created.email}) for Brgy. ${assignedBarangay}.` +
-          (created.status === "pending" ? " It can sign in once the System Admin approves it." : "")
+        `Created Barangay Worker account (${created.email}) for Brgy. ${assignedBarangay}.`
       );
     } catch (err) {
       setStaffError(friendlyAuthError(err));
@@ -2301,6 +2300,7 @@ export default function BarangayWorkspace({ mode = "worker" }) {
               <div className="divide-y divide-slate-100">
                 {staffList.map((member) => {
                   const isSelf = member.uid === user?.uid;
+                  const isMemberAdmin = String(member.role || "").toLowerCase().includes("admin");
                   const isSuspended =
                     String(member.status || "").toLowerCase() === "suspended";
                   return (
@@ -2315,14 +2315,12 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                           </span>
                           <span
                             className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                              String(member.role || "").toLowerCase().includes("admin")
+                              isMemberAdmin
                                 ? "bg-amber-50 text-amber-800 border border-amber-200"
                                 : "bg-slate-100 text-slate-600"
                             }`}
                           >
-                            {String(member.role || "").toLowerCase().includes("admin")
-                              ? "Barangay Admin"
-                              : "Barangay Worker"}
+                            {isMemberAdmin ? "Barangay Admin" : "Barangay Worker"}
                           </span>
                           {isSuspended && (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700">
@@ -2334,7 +2332,7 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                           {member.email} · {member.position || "Barangay Desk Officer"}
                         </div>
                       </div>
-                      {!isSelf && (
+                      {!isSelf && !isMemberAdmin && (
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"

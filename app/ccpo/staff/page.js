@@ -157,8 +157,7 @@ export default function CCPOStationStaffPage() {
         contactNumber: "",
       });
       showToast(
-        `Created officer account for ${composeFullName(form)} (${stationShort}).` +
-          (created.status === "pending" ? " It can sign in once the System Admin approves it." : "")
+        `Created officer account for ${composeFullName(form)} (${stationShort}).`
       );
     } catch (err) {
       setError(friendlyAuthError(err));
@@ -433,6 +432,7 @@ export default function CCPOStationStaffPage() {
               <div className="divide-y divide-slate-100">
                 {officers.map((member) => {
                   const isSelf = member.uid === user?.uid;
+                  const isMemberAdmin = String(member.role || "").toLowerCase().includes("admin");
                   const isSuspended =
                     String(member.status || "").toLowerCase() === "suspended";
                   return (
@@ -447,14 +447,12 @@ export default function CCPOStationStaffPage() {
                           </span>
                           <span
                             className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                              String(member.role || "").toLowerCase().includes("admin")
+                              isMemberAdmin
                                 ? "bg-blue-50 text-[#1967D2]"
                                 : "bg-slate-100 text-slate-600"
                             }`}
                           >
-                            {String(member.role || "").toLowerCase().includes("admin")
-                              ? "Station Admin"
-                              : "Officer"}
+                            {isMemberAdmin ? "Station Admin" : "Officer"}
                           </span>
                           {isSuspended && (
                             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700">
@@ -467,7 +465,7 @@ export default function CCPOStationStaffPage() {
                           {member.badgeNumber ? ` · #${member.badgeNumber}` : ""}
                         </div>
                       </div>
-                      {!isSelf && (
+                      {!isSelf && !isMemberAdmin && (
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"

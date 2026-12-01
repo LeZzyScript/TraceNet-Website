@@ -9,7 +9,7 @@ import { signOutUser } from "@/lib/auth";
 
 const nav = [
   { href: "/dashboard", label: "Dashboard", icon: "⌂", requiresAuth: true },
-  { href: "/cases", label: "My Cases", icon: "🗂", requiresAuth: true },
+  { href: "/cases", label: "Overall Reports", icon: "🗂", requiresAuth: true },
   { href: "/map", label: "Sightings Map", icon: "🗺️", requiresAuth: false },
   { href: "/alerts", label: "Alerts", icon: "🔔", requiresAuth: true },
   { href: "/profile", label: "Profile", icon: "👤", requiresAuth: false },
@@ -302,7 +302,7 @@ export default function DashboardShell({ children }) {
               }`}
             >
               <span className="text-base leading-none mb-0.5">{item.icon}</span>
-              <span>{item.label.replace("Sightings ", "")}</span>
+              <span>{item.label.replace("Sightings ", "").replace("Overall ", "")}</span>
             </Link>
           );
         })}

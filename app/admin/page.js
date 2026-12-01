@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import AdminShell from "@/components/AdminShell";
+import AdminReportsView from "@/components/AdminReportsView";
 import ConfirmDialog from "@/components/ui/ConfirmDialog";
 import BarangaySelect from "@/components/ui/BarangaySelect";
 import PasswordInput from "@/components/ui/PasswordInput";
@@ -10,8 +11,10 @@ import { useAuth } from "@/components/AuthProvider";
 import { useLiveCases } from "@/lib/useLiveCases";
 import { changeCitizenPassword, friendlyAuthError, validateStrongPassword } from "@/lib/auth";
 import {
+  MAIN_ADMIN_APPROVAL_ROLES,
   ROLE_GROUPS,
   ROLE_OPTIONS,
+  deleteUserAndData,
   deleteUsersByRole,
   savePlatformSetting,
   setUserStatus,
@@ -22,7 +25,7 @@ import {
 } from "@/lib/adminData";
 import { CCPO_STATIONS, formatStation } from "@/lib/ccpoStations";
 
-const VIEWS = ["dashboard", "users", "approvals", "edit-account", "settings", "profile"];
+const VIEWS = ["dashboard", "reports", "users", "approvals", "edit-account", "settings", "profile"];
 
 const STATUS_STYLE = {
   active: "bg-emerald-50 text-emerald-700 border-emerald-200",
@@ -32,6 +35,7 @@ const STATUS_STYLE = {
 };
 
 const AUDIT_LABELS = {
+  account_deleted: "deleted account & data for",
   account_suspended: "suspended",
   account_reactivated: "reactivated",
   account_approved: "approved",
@@ -39,7 +43,7 @@ const AUDIT_LABELS = {
   account_edited: "edited",
   role_changed: "changed the role of",
   setting_changed: "changed a setting",
-  bulk_users_deleted: "bulk-deleted accounts",
+  bulk_users_deleted: "bulk-deleted accounts & data",
 };
 
 function StatusBadge({ status }) {
@@ -178,19 +182,27 @@ export default function AdminPage() {
   }
 
   // ---- derived -------------------------------------------------------------
+  const pendingAccounts = useMemo(
+    () =>
+      users.filter(
+        (u) => u.status === "pending" && MAIN_ADMIN_APPROVAL_ROLES.includes(u.role)
+      ),
+    [users]
+  );
+
   const counts = useMemo(() => {
     const by = (s) => users.filter((u) => u.status === s).length;
     return {
       total: users.length,
       active: by("active"),
-      suspended: by("suspended"),
-      pending: by("pending"),
+      pending: pendingAccounts.length,
       rejected: by("rejected"),
+      reports: (allReports || []).length,
       groups: Object.fromEntries(
         ROLE_GROUPS.map((g) => [g.value, users.filter((u) => u.roleGroup === g.value).length])
       ),
     };
-  }, [users]);
+  }, [users, pendingAccounts.length, allReports]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -201,8 +213,6 @@ export default function AdminPage() {
       return true;
     });
   }, [users, roleFilter, statusFilter, search]);
-
-  const pendingAccounts = users.filter((u) => u.status === "pending");
 
   const analytics = useMemo(() => {
     const reports = allReports || [];
@@ -241,19 +251,26 @@ export default function AdminPage() {
     setActiveView("edit-account");
   }
 
+  function askDeleteUser(u) {
+    setReason("");
+    setConfirm({
+      kind: "delete-user",
+      user: u,
+      title: `Delete ${u.name} and all their data?`,
+      body: "This permanently deletes the account profile along with all of its reports, linked AI matches, notifications, and announcements from Firestore. This cannot be undone.",
+      label: "Delete account & data",
+      tone: "danger",
+      needsReason: true,
+    });
+  }
+
   function askStatus(u, status) {
-    const needsReason = status === "suspended" || status === "rejected";
+    const needsReason = status === "rejected";
     const copy = {
-      suspended: {
-        title: `Suspend ${u.name}?`,
-        body: "They are signed out right away and can't sign in to any TraceNet portal until reactivated.",
-        label: "Suspend account",
-        tone: "danger",
-      },
       rejected: {
-        title: `Reject ${u.name}'s registration?`,
-        body: "The account stays blocked from signing in. You can approve it later if needed.",
-        label: "Reject registration",
+        title: `Reject ${u.name}'s admin request?`,
+        body: "The account stays blocked from signing in. You can approve or delete it later.",
+        label: "Reject request",
         tone: "danger",
       },
       active:
@@ -271,22 +288,37 @@ export default function AdminPage() {
               tone: "success",
             },
     }[status];
-    setReason(needsReason ? "" : "");
+    setReason("");
     setConfirm({ ...copy, user: u, status, needsReason });
   }
 
   async function runConfirm() {
     if (!confirm) return;
+    if (confirm.kind === "delete-user") {
+      const target = confirm.user;
+      const ok = await run(
+        () => deleteUserAndData(target, reason, actor),
+        `Deleted ${target.name} and all associated data.`
+      );
+      if (ok) {
+        setConfirm(null);
+        if (editing?.id === target.id) {
+          setEditing(null);
+          setActiveView("users");
+        }
+      }
+      return;
+    }
     if (confirm.kind === "bulk-delete-role") {
       const ok = await run(
         () => deleteUsersByRole(confirm.roleValue, users, reason, actor),
-        `Deleted all ${confirm.count} ${confirm.roleLabel} account(s).`
+        `Deleted all ${confirm.count} ${confirm.roleLabel} account(s) and their data.`
       );
       if (ok) setConfirm(null);
       return;
     }
     const { user: u, status } = confirm;
-    const verb = { suspended: "suspended", rejected: "rejected", active: u.status === "pending" ? "approved" : "reactivated" }[status];
+    const verb = { rejected: "rejected", active: u.status === "pending" ? "approved" : "reactivated" }[status];
     const ok = await run(() => setUserStatus(u, status, reason, actor), `${u.name} ${verb}.`);
     if (ok) {
       setConfirm(null);
@@ -304,8 +336,9 @@ export default function AdminPage() {
   const editingGroup = ROLE_OPTIONS.find((r) => r.value === editing?.role)?.group;
   const titles = {
     dashboard: "Admin Command Dashboard",
+    reports: "All Reports & Case Workflow",
     users: "User Management",
-    approvals: "Account Approvals",
+    approvals: "Admin Account Approvals",
     "edit-account": `Manage Account — ${editing?.name || ""}`,
     settings: "Reports, Analytics & Settings",
     profile: "Admin Profile",
@@ -314,10 +347,10 @@ export default function AdminPage() {
   return (
     <AdminShell
       title={titles[activeView]}
-      subtitle="Every TraceNet account: web & mobile sign-ups, barangay staff, CCPO personnel"
+      subtitle="Every TraceNet account & report: Barangay Admins, CCPO Admins, staff, and citizens"
       activeTab={activeView === "edit-account" ? "users" : activeView}
       onSelectTab={(id) => setActiveView(id)}
-      counts={{ users: counts.total, pending: counts.pending }}
+      counts={{ users: counts.total, pending: counts.pending, reports: counts.reports }}
     >
       {toast && (
         <div className="fixed bottom-20 lg:bottom-5 right-5 z-50 bg-[#0B2240] text-white text-xs font-bold px-4 py-3 rounded-xl shadow-lg border border-[#1967D2] max-w-[90vw]">
@@ -356,9 +389,9 @@ export default function AdminPage() {
         <div className="space-y-6">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <StatCard label="Registered Users" value={counts.total} tone="blue" note="All roles, web + mobile" />
-            <StatCard label="Active" value={counts.active} tone="green" note="Can sign in" />
-            <StatCard label="Suspended" value={counts.suspended} tone="red" note="Blocked by admin" />
-            <StatCard label="Pending Approval" value={counts.pending} tone="amber" note="New Barangay / CCPO staff" />
+            <StatCard label="Active Accounts" value={counts.active} tone="green" note="Can sign in" />
+            <StatCard label="Total Reports" value={counts.reports} tone="red" note="Missing & found reports" />
+            <StatCard label="Pending Admin Requests" value={counts.pending} tone="amber" note="Barangay & CCPO Admins only" />
           </div>
 
           {counts.pending > 0 && (
@@ -367,7 +400,7 @@ export default function AdminPage() {
               onClick={() => setActiveView("approvals")}
               className="w-full text-left rounded-2xl border border-amber-300 bg-amber-50 px-5 py-3.5 text-xs font-bold text-amber-800 cursor-pointer hover:bg-amber-100"
             >
-              ⏳ {counts.pending} account{counts.pending === 1 ? "" : "s"} waiting for approval → Review
+              ⏳ {counts.pending} Barangay / CCPO Admin request{counts.pending === 1 ? "" : "s"} waiting for approval → Review
             </button>
           )}
 
@@ -432,13 +465,21 @@ export default function AdminPage() {
         </div>
       )}
 
+      {activeView === "reports" && (
+        <AdminReportsView
+          reports={allReports || []}
+          actor={actor}
+          onToast={showToast}
+        />
+      )}
+
       {activeView === "users" && (
         <>
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
             <StatCard label="Total Users" value={counts.total} tone="blue" />
             <StatCard label="Active" value={counts.active} tone="green" />
-            <StatCard label="Suspended" value={counts.suspended} tone="red" />
-            <StatCard label="Pending" value={counts.pending} tone="amber" />
+            <StatCard label="Total Reports" value={counts.reports} tone="red" />
+            <StatCard label="Pending Admin Requests" value={counts.pending} tone="amber" />
           </div>
 
           <div className="bg-white border border-slate-200/80 rounded-2xl p-4 mb-5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shadow-xs">
@@ -478,9 +519,9 @@ export default function AdminPage() {
 
           <div className="bg-rose-50/60 border border-rose-200/80 rounded-2xl p-3.5 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="text-xs">
-              <div className="font-extrabold text-rose-900">Bulk Delete Users by Role</div>
+              <div className="font-extrabold text-rose-900">Bulk Delete Users &amp; Data by Role</div>
               <div className="text-[11px] text-rose-700/80">
-                Permanently remove all user profiles for a selected role (your own Admin account is always protected).
+                Permanently remove all accounts and their associated data (reports, matches, notifications) for a selected role. Your own Admin account is always protected.
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -594,32 +635,38 @@ export default function AdminPage() {
                           </button>
                           {!isMe && (
                             <>
-                              <span className="text-slate-300 mx-2">|</span>
-                              {u.status === "pending" ? (
-                                <button
-                                  type="button"
-                                  onClick={() => askStatus(u, "active")}
-                                  className="text-xs font-bold text-emerald-600 hover:underline cursor-pointer"
-                                >
-                                  Approve
-                                </button>
-                              ) : u.status === "active" ? (
-                                <button
-                                  type="button"
-                                  onClick={() => askStatus(u, "suspended")}
-                                  className="text-xs font-bold text-rose-600 hover:underline cursor-pointer"
-                                >
-                                  Suspend
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => askStatus(u, "active")}
-                                  className="text-xs font-bold text-emerald-600 hover:underline cursor-pointer"
-                                >
-                                  Reactivate
-                                </button>
+                              {u.status === "pending" && MAIN_ADMIN_APPROVAL_ROLES.includes(u.role) && (
+                                <>
+                                  <span className="text-slate-300 mx-2">|</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => askStatus(u, "active")}
+                                    className="text-xs font-bold text-emerald-600 hover:underline cursor-pointer"
+                                  >
+                                    Approve
+                                  </button>
+                                </>
                               )}
+                              {(u.status === "rejected" || u.status === "suspended") && (
+                                <>
+                                  <span className="text-slate-300 mx-2">|</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => askStatus(u, "active")}
+                                    className="text-xs font-bold text-emerald-600 hover:underline cursor-pointer"
+                                  >
+                                    Reactivate
+                                  </button>
+                                </>
+                              )}
+                              <span className="text-slate-300 mx-2">|</span>
+                              <button
+                                type="button"
+                                onClick={() => askDeleteUser(u)}
+                                className="text-xs font-bold text-rose-600 hover:underline cursor-pointer"
+                              >
+                                Delete
+                              </button>
                             </>
                           )}
                         </td>
@@ -637,11 +684,11 @@ export default function AdminPage() {
         <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 space-y-5 shadow-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100">
             <div>
-              <h3 className="text-base font-head font-extrabold text-[#0B2240]">Accounts awaiting approval</h3>
+              <h3 className="text-base font-head font-extrabold text-[#0B2240]">
+                Barangay Admin &amp; CCPO Admin Requests
+              </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                {settings.requireOfficialApproval
-                  ? "Mandatory approval is ON: new Barangay workers and CCPO officers can't sign in until approved here."
-                  : "Mandatory approval is OFF, so new staff accounts are active right away. Turn it on in Settings."}
+                System Admin evaluates <strong>Barangay Admin</strong> and <strong>CCPO Station Admin</strong> requests only. Barangay Workers and CCPO Officers are created directly as active by their respective Barangay or CCPO Station Admins.
               </p>
             </div>
             <span className="bg-amber-50 text-amber-700 border border-amber-200 text-xs font-bold px-3.5 py-1 rounded-full w-fit">
@@ -788,24 +835,28 @@ export default function AdminPage() {
             {editing.id !== user?.uid &&
               (() => {
                 const live = users.find((u) => u.id === editing.id) || editing;
-                return live.status === "active" ? (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => askStatus(live, "suspended")}
-                    className="bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold text-xs px-5 py-2.5 rounded-xl cursor-pointer"
-                  >
-                    Suspend account
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => askStatus(live, "active")}
-                    className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs px-5 py-2.5 rounded-xl cursor-pointer"
-                  >
-                    {live.status === "pending" ? "Approve account" : "Reactivate account"}
-                  </button>
+                return (
+                  <>
+                    {live.status !== "active" &&
+                      (live.status !== "pending" || MAIN_ADMIN_APPROVAL_ROLES.includes(live.role)) && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => askStatus(live, "active")}
+                          className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs px-5 py-2.5 rounded-xl cursor-pointer"
+                        >
+                          {live.status === "pending" ? "Approve account" : "Reactivate account"}
+                        </button>
+                      )}
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => askDeleteUser(live)}
+                      className="bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-bold text-xs px-5 py-2.5 rounded-xl cursor-pointer"
+                    >
+                      🗑 Delete account &amp; data
+                    </button>
+                  </>
                 );
               })()}
             <button
@@ -817,8 +868,8 @@ export default function AdminPage() {
             </button>
           </div>
           <p className="text-[11px] text-slate-400">
-            Email and password are kept by Firebase sign-in and can&apos;t be changed here. Suspending
-            blocks sign-in on every portal and signs the person out immediately.
+            Deleting an account permanently removes its Firestore profile along with all submitted
+            reports, linked AI matches, notifications, and announcements.
           </p>
         </div>
       )}
@@ -831,8 +882,8 @@ export default function AdminPage() {
               <div>
                 <div className="text-xs font-bold text-slate-800">Mandatory official account approval</div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
-                  New Barangay workers and CCPO officers stay &quot;pending&quot; and can&apos;t sign in
-                  until a System Admin approves them.
+                  Applies to Barangay Admin &amp; CCPO Station Admin requests only. Barangay Workers
+                  and CCPO Officers created by their station/barangay admins are immediately active.
                 </div>
               </div>
               <button
