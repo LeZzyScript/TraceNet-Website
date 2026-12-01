@@ -9,13 +9,8 @@ import { Card } from "@/components/ui/Card";
 import Button from "@/components/ui/Button";
 import { useAuth } from "@/components/AuthProvider";
 import { useLiveCases } from "@/lib/useLiveCases";
-import { reviewMatch, submitCitizenMatchFeedback } from "@/lib/liveData";
-import {
-  computeWeightedMatch,
-  FISWG_FEATURES,
-  FISWG_TIERS,
-  recommendFiswgTier,
-} from "@/lib/aiMatcher";
+import { dismissMatch, reviewMatch, submitCitizenMatchFeedback } from "@/lib/liveData";
+import { computeWeightedMatch } from "@/lib/aiMatcher";
 
 const OFFICIAL_ROLES = [
   "barangay_official",
@@ -28,7 +23,7 @@ const OFFICIAL_ROLES = [
 function MatchAlertInner() {
   const searchParams = useSearchParams();
   const matchIdParam = searchParams.get("id");
-  const { user, role } = useAuth();
+  const { user, profile, role } = useAuth();
   const { live, loading, allReports, matches } = useLiveCases();
 
   const isOfficial = OFFICIAL_ROLES.includes(role);
@@ -119,15 +114,6 @@ function MatchAlertInner() {
     ? liveBundle.match.matchedAttributes
     : computed.matchedAttributes;
 
-  const defaultTier =
-    liveBundle?.match?.fiswgTier || recommendFiswgTier(weightedOverall).tier;
-
-  const [selectedTier, setSelectedTier] = useState(defaultTier);
-  const [checkedFeatures, setCheckedFeatures] = useState([
-    "craniofacial",
-    "ocular",
-    "marks",
-  ]);
   const [reviewerNotes, setReviewerNotes] = useState("");
   const [citizenNote, setCitizenNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -135,27 +121,44 @@ function MatchAlertInner() {
   const [officialResult, setOfficialResult] = useState(null);
   const [citizenResult, setCitizenResult] = useState(null);
 
-  function toggleFeature(featureId) {
-    setCheckedFeatures((prev) =>
-      prev.includes(featureId)
-        ? prev.filter((id) => id !== featureId)
-        : [...prev, featureId]
-    );
-  }
+  const actor = user
+    ? {
+        uid: user.uid,
+        name: profile?.name || user.displayName || user.email || "Official",
+        station: profile?.station || "",
+        barangay: profile?.barangay || "",
+      }
+    : null;
 
-  async function handleOfficialDecision(decision) {
+  async function handleConfirmMatch() {
     if (!isOfficial || !liveBundle?.match?.id || !user) return;
     setSubmitting(true);
     setActionError("");
     try {
-      await reviewMatch(liveBundle.match.id, decision, user, {
-        fiswgTier: selectedTier,
-        fiswgFeatures: checkedFeatures,
-        reviewerNotes: reviewerNotes.trim(),
-      });
-      setOfficialResult(decision);
-    } catch {
-      setActionError("Could not save verification decision. Please try again.");
+      await reviewMatch(
+        liveBundle.match.id,
+        "confirmed",
+        actor,
+        { reviewerNotes: reviewerNotes.trim() },
+        { missingReport, sightingReport }
+      );
+      setOfficialResult("confirmed");
+    } catch (e) {
+      setActionError(e?.message || "Could not confirm match. Please try again.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleDismissMatch() {
+    if (!isOfficial || !liveBundle?.match?.id || !user) return;
+    setSubmitting(true);
+    setActionError("");
+    try {
+      await dismissMatch(liveBundle.match.id);
+      setOfficialResult("dismissed");
+    } catch (e) {
+      setActionError(e?.message || "Could not dismiss match. Please try again.");
     } finally {
       setSubmitting(false);
     }
@@ -180,14 +183,34 @@ function MatchAlertInner() {
     }
   }
 
-  const activeTierObj =
-    FISWG_TIERS.find((t) => t.tier === selectedTier) || FISWG_TIERS[3];
-
   if (loading) {
     return (
       <div className="max-w-2xl mx-auto">
         <Card className="p-8 text-center text-sm text-ink-500">
           Loading AI match details...
+        </Card>
+      </div>
+    );
+  }
+
+  if (officialResult === "dismissed") {
+    return (
+      <div className="max-w-2xl mx-auto">
+        <Card className="p-8 text-center space-y-4">
+          <div className="w-16 h-16 rounded-full bg-slate-100 text-ink-400 text-3xl mx-auto flex items-center justify-center">
+            ✕
+          </div>
+          <h2 className="font-head font-extrabold text-xl text-navy-900">
+            Match Dismissed
+          </h2>
+          <p className="text-sm text-ink-500 max-w-md mx-auto">
+            This candidate match has been dismissed and removed from active AI alerts.
+          </p>
+          <div className="pt-4">
+            <Button href={portal.alerts.href} variant="outline">
+              Back to {portal.alerts.label}
+            </Button>
+          </div>
         </Card>
       </div>
     );
@@ -246,36 +269,21 @@ function MatchAlertInner() {
             ✓
           </div>
           <h2 className="font-head font-extrabold text-xl text-navy-900">
-            Match Officially Confirmed ({activeTierObj.label})
+            Match Officially Confirmed
           </h2>
           <p className="text-sm text-ink-500 max-w-md mx-auto">
             You confirmed the match for{" "}
             <strong>
               {missingReport.name} (Case {missingReport.caseCode})
-            </strong>{" "}
-            with <strong>{checkedFeatures.length} FISWG morphological landmarks</strong>{" "}
-            verified. Family and CCPO have been notified.
+            </strong>
+            . The reporter and authorities have been notified.
           </p>
-          <div className="pt-4">
+          <div className="pt-4 flex flex-wrap justify-center gap-3">
             <Button href={`/case-status?id=${liveBundle.missing.id}`} variant="primary">
               View Case Progress Timeline
             </Button>
-          </div>
-        </Card>
-      ) : officialResult === "needs_review" ? (
-        <Card className="p-8 text-center space-y-4">
-          <div className="w-16 h-16 rounded-full bg-slate-100 text-ink-400 text-3xl mx-auto flex items-center justify-center">
-            ✕
-          </div>
-          <h2 className="font-head font-extrabold text-xl text-navy-900">
-            Flagged / Dismissed ({activeTierObj.label})
-          </h2>
-          <p className="text-sm text-ink-500 max-w-md mx-auto">
-            This candidate match has been logged under <strong>{activeTierObj.label}</strong>.
-          </p>
-          <div className="pt-4">
-            <Button href={portal.home} variant="outline">
-              Return to Dashboard
+            <Button href={portal.alerts.href} variant="outline">
+              Back to {portal.alerts.label}
             </Button>
           </div>
         </Card>
@@ -529,102 +537,30 @@ function MatchAlertInner() {
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <div>
-                  <h2 className="font-head font-extrabold text-base text-navy-900">
-                    FISWG Morphological Evaluation Rubric
-                  </h2>
-                  <p className="text-xs text-ink-500">
-                    Authorized Barangay / CCPO verification required before confirming match
-                  </p>
-                </div>
-                <span
-                  className={`text-[11px] font-extrabold px-2.5 py-1 rounded-full border ${activeTierObj.badgeClass}`}
-                >
-                  {activeTierObj.label}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 mb-5">
-                {FISWG_FEATURES.map((feat) => {
-                  const checked = checkedFeatures.includes(feat.id);
-                  return (
-                    <label
-                      key={feat.id}
-                      className={`flex items-start gap-2.5 p-2.5 rounded-lg border cursor-pointer transition-colors ${
-                        checked
-                          ? "bg-brand-50/60 border-brand-600/40"
-                          : "bg-paper border-line hover:bg-slate-50"
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleFeature(feat.id)}
-                        className="mt-0.5 rounded border-line text-brand-600 focus:ring-brand-600"
-                      />
-                      <div>
-                        <div className="text-xs font-bold text-navy-900">{feat.label}</div>
-                        <div className="text-[11px] text-ink-400 leading-snug">{feat.hint}</div>
-                      </div>
-                    </label>
-                  );
-                })}
-              </div>
-
               <div className="mb-4">
-                <div className="text-xs font-bold text-navy-900 mb-2">
-                  Select FISWG Forensic Conclusion Tier (1–5)
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
-                  {FISWG_TIERS.map((t) => {
-                    const active = selectedTier === t.tier;
-                    return (
-                      <button
-                        key={t.tier}
-                        type="button"
-                        onClick={() => setSelectedTier(t.tier)}
-                        className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
-                          active
-                            ? "bg-navy-900 text-white border-navy-900 shadow-sm"
-                            : "bg-paper text-ink-700 border-line hover:bg-slate-50"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-extrabold">Tier {t.tier}</span>
-                          <span
-                            className={`text-[10px] font-mono ${
-                              active ? "text-teal-300" : "text-ink-400"
-                            }`}
-                          >
-                            {t.range}
-                          </span>
-                        </div>
-                        <div
-                          className={`text-[11px] font-semibold mt-1 line-clamp-1 ${
-                            active ? "text-white/90" : "text-navy-900"
-                          }`}
-                        >
-                          {t.label.replace(/^Tier \d — /, "")}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className="text-xs text-ink-500 mt-2 bg-slate-50 border border-line rounded px-3 py-2">
-                  <strong>{activeTierObj.label}:</strong> {activeTierObj.description}
+                <h2 className="font-head font-extrabold text-base text-navy-900">
+                  Official Match Verification
+                </h2>
+                <p className="text-xs text-ink-500 mt-0.5">
+                  Confirm this match to notify the reporter, or dismiss it if the reports do not match.
                 </p>
               </div>
 
+              {liveBundle.match.status === "confirmed" && (
+                <div className="mb-4 rounded-lg bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-semibold text-emerald-900">
+                  ✓ This match is already confirmed.
+                </div>
+              )}
+
               <div className="mb-5">
                 <label className="block text-xs font-bold text-navy-900 mb-1">
-                  Morphological Verification Remarks (Optional)
+                  Verification Remarks (Optional)
                 </label>
                 <textarea
                   rows={2}
                   value={reviewerNotes}
                   onChange={(e) => setReviewerNotes(e.target.value)}
-                  placeholder="Note matching ocular spacing, eyeglasses frame, or clothing correspondence..."
+                  placeholder="Add verification notes for the case record..."
                   className="w-full rounded-md border border-line bg-paper px-3 py-2 text-xs text-navy-900 focus:outline-none focus:border-brand-600"
                 />
               </div>
@@ -632,21 +568,25 @@ function MatchAlertInner() {
               <div className="flex flex-col sm:flex-row gap-3">
                 <Button
                   type="button"
-                  onClick={() => handleOfficialDecision("confirmed")}
+                  onClick={handleConfirmMatch}
                   variant="primary"
                   className="flex-1 text-sm py-3"
-                  disabled={submitting}
+                  disabled={submitting || liveBundle.match.status === "confirmed"}
                 >
-                  {submitting ? "Saving Verification..." : "✓ Confirm Match"}
+                  {submitting
+                    ? "Saving Verification..."
+                    : liveBundle.match.status === "confirmed"
+                    ? "✓ Match Confirmed"
+                    : "✓ Confirm Match"}
                 </Button>
                 <Button
                   type="button"
-                  onClick={() => handleOfficialDecision("needs_review")}
+                  onClick={handleDismissMatch}
                   variant="outline"
                   className="flex-1 text-sm py-3 !text-ink-700 hover:!bg-red-50 hover:!border-danger hover:!text-danger"
                   disabled={submitting}
                 >
-                  Dismiss / Flag for Manual Review
+                  {submitting ? "Dismissing..." : "✕ Dismiss Match"}
                 </Button>
               </div>
             </Card>
