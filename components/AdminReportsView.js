@@ -20,7 +20,6 @@ const WORKFLOW_STATUS_OPTIONS = [
   { value: "verified", label: "Verified" },
   { value: "forwarded", label: "Forwarded to CCPO" },
   { value: "resolved", label: "Resolved" },
-  { value: "dismissed", label: "Dismissed / Cancelled" },
 ];
 
 const STATUS_BADGE = {
@@ -131,8 +130,11 @@ export default function AdminReportsView({ reports = [], actor, onToast }) {
 
   useEffect(() => {
     if (!selected) return;
+    const validStatus = WORKFLOW_STATUS_OPTIONS.some((o) => o.value === selected.status)
+      ? selected.status
+      : "submitted";
     setStatusDraft({
-      status: selected.status || "submitted",
+      status: validStatus,
       flagged: Boolean(selected.flagged),
       note: selected.statusNote || "",
     });
@@ -270,7 +272,6 @@ export default function AdminReportsView({ reports = [], actor, onToast }) {
             <option value="verified">Verified</option>
             <option value="forwarded">Forwarded to CCPO</option>
             <option value="resolved">Resolved</option>
-            <option value="dismissed">Dismissed</option>
             <option value="flagged">Flagged ({counts.flagged})</option>
           </select>
         </div>
@@ -500,7 +501,6 @@ export default function AdminReportsView({ reports = [], actor, onToast }) {
                         <span className="text-slate-400 font-medium">Reporter: </span>
                         <span className="font-bold text-slate-800">
                           {selected.reportedByName || "Guest Reporter"}
-                          {selected.relationship ? ` (${selected.relationship})` : ""}
                         </span>
                       </div>
                       <div>

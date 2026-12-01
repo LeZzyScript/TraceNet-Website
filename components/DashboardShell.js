@@ -70,8 +70,10 @@ export default function DashboardShell({ children }) {
     }
     if (typeof window !== "undefined") {
       window.localStorage.removeItem("tracenet_demo_account");
+      window.location.replace("/");
+    } else {
+      router.replace("/");
     }
-    router.push("/");
   }
 
   return (

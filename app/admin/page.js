@@ -504,8 +504,6 @@ export default function AdminPage() {
                 <option value="all">Status: All</option>
                 <option value="active">Status: Active</option>
                 <option value="pending">Status: Pending</option>
-                <option value="suspended">Status: Suspended</option>
-                <option value="rejected">Status: Rejected</option>
               </select>
             </div>
             <input
@@ -727,10 +725,10 @@ export default function AdminPage() {
                     <button
                       type="button"
                       disabled={busy}
-                      onClick={() => askStatus(u, "rejected")}
+                      onClick={() => askDeleteUser(u)}
                       className="bg-white hover:bg-rose-50 disabled:opacity-50 text-rose-600 border border-rose-200 font-bold text-xs px-4 py-2 rounded-xl cursor-pointer"
                     >
-                      ✕ Reject
+                      🗑 Delete
                     </button>
                   </div>
                 </div>

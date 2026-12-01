@@ -170,8 +170,14 @@ export default function AdminShell({
         <button
           type="button"
           onClick={async () => {
-            await signOutUser();
-            router.push("/");
+            try {
+              await signOutUser();
+            } catch {}
+            if (typeof window !== "undefined") {
+              window.location.replace("/");
+            } else {
+              router.replace("/");
+            }
           }}
           className="w-full py-2 px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-semibold text-slate-300 hover:text-white transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
         >

@@ -50,7 +50,6 @@ const EMPTY_FORM = {
   reporterFirstName: "",
   reporterMiddleName: "",
   reporterLastName: "",
-  relationship: "",
   contactNumber: "",
   barangay: "",
 };
@@ -201,7 +200,6 @@ export default function ReportMissingPage() {
           reporterMiddleName: formData.reporterMiddleName.trim(),
           reporterLastName: formData.reporterLastName.trim(),
           contactNumber: formData.contactNumber.trim(),
-          relationship: formData.relationship.trim(),
           eventDate: formData.dateMissing || null,
           eventTime: formData.timeMissing || null,
           dateMissing: formData.dateMissing,
@@ -433,23 +431,13 @@ export default function ReportMissingPage() {
                 }))
               }
             />
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="Relationship to missing person">
-                <Input
-                  value={formData.relationship}
-                  onChange={(e) => setFormData({ ...formData, relationship: e.target.value })}
-                  placeholder="Ex. Mother, Sibling, Guardian"
-                  required
-                />
-              </Field>
-              <ContactInput
-                id="reporter-contact"
-                label="Contact number"
-                required
-                value={formData.contactNumber}
-                onChange={(v) => setFormData((f) => ({ ...f, contactNumber: v }))}
-              />
-            </div>
+            <ContactInput
+              id="reporter-contact"
+              label="Contact number"
+              required
+              value={formData.contactNumber}
+              onChange={(v) => setFormData((f) => ({ ...f, contactNumber: v }))}
+            />
             <Field label="Barangay of jurisdiction">
               <BarangaySelect
                 value={formData.barangay}
