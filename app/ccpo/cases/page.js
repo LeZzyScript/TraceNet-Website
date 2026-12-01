@@ -30,7 +30,7 @@ export default function CCPOCasesPage() {
 
   const myStation = formatStation(profile?.station, "");
   const hasStation = myStation.number != null;
-  const [scope, setScope] = useState("station");
+  const [scope, setScope] = useState("citywide");
   const [stationOfficers, setStationOfficers] = useState([]);
   const [previewPhoto, setPreviewPhoto] = useState(null);
 
@@ -217,8 +217,8 @@ export default function CCPOCasesPage() {
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
           <div className="inline-flex bg-slate-100/80 p-1 rounded-xl">
             {[
+              { id: "citywide", label: "Citywide (All Cases)" },
               { id: "station", label: `${myStation.short} inbox` },
-              { id: "citywide", label: "Citywide" },
             ].map((s) => (
               <button
                 key={s.id}
