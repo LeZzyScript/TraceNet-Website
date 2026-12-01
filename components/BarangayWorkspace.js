@@ -673,10 +673,18 @@ export default function BarangayWorkspace({ mode = "worker" }) {
     setBusy(true);
     try {
       const created = await runAiScanAndPersistMatches(target, allReports, matches, 70);
+      const updated = created.updatedCount || 0;
+      const df = created.deepface;
+      const dfWarning =
+        df && !df.active
+          ? df.configured
+            ? ` (DeepFace service unreachable: ${df.error || "waking up"} — try again in a moment)`
+            : " (DeepFace AI_SERVICE_URL is not configured on Vercel — text-only fallback used)"
+          : "";
       showNotification(
-        created.length
-          ? `AI Scan found ${created.length} new candidate match(es) — results are shown below.`
-          : "AI Scan complete — no new candidate matches."
+        created.length || updated
+          ? `AI Scan: ${created.length} new match(es)${updated ? `, ${updated} upgraded with DeepFace` : ""}${dfWarning}`
+          : `AI Scan complete — no new candidate matches.${dfWarning}`
       );
     } catch {
       showNotification("Could not complete AI Scan right now.");
@@ -690,6 +698,8 @@ export default function BarangayWorkspace({ mode = "worker" }) {
     setBusy(true);
     try {
       let totalCreated = 0;
+      let totalUpdated = 0;
+      let lastDf = null;
       const existing = [...matches];
       // Scan both open missing reports AND open sightings in this barangay against
       // ALL open opposite-type reports citywide (regardless of barangay).
@@ -703,17 +713,27 @@ export default function BarangayWorkspace({ mode = "worker" }) {
       for (const target of targets) {
         const created = await runAiScanAndPersistMatches(target, allReports, existing, 70);
         totalCreated += created.length;
+        totalUpdated += created.updatedCount || 0;
+        if (created.deepface) lastDf = created.deepface;
         for (const c of created) {
           existing.push({
+            id: c.id,
             missingReportId: c.missingReportId,
             sightingReportId: c.sightingReportId,
+            faceVerified: c.faceVerified === true,
           });
         }
       }
+      const dfWarning =
+        lastDf && !lastDf.active
+          ? lastDf.configured
+            ? ` (DeepFace service unreachable: ${lastDf.error || "waking up"} — try again in a moment)`
+            : " (DeepFace AI_SERVICE_URL is not configured on Vercel — text-only fallback used)"
+          : "";
       showNotification(
-        totalCreated > 0
-          ? `AI Scan queued ${totalCreated} new candidate match(es) for review.`
-          : "AI Scan complete — no new candidate matches."
+        totalCreated > 0 || totalUpdated > 0
+          ? `AI Scan: ${totalCreated} new match(es)${totalUpdated ? `, ${totalUpdated} upgraded with DeepFace` : ""}.${dfWarning}`
+          : `AI Scan complete — no new candidate matches.${dfWarning}`
       );
     } catch {
       showNotification("AI Scan failed. Please try again.");

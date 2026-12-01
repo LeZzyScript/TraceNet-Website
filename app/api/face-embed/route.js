@@ -3,7 +3,11 @@ import { NextResponse } from "next/server";
 // DeepFace scoring on the AI service can take several seconds per pair (Vercel Hobby max: 60s).
 export const maxDuration = 60;
 
-const AI_SERVICE_URL = (process.env.NEXT_PUBLIC_AI_SERVICE_URL || "").trim();
+const AI_SERVICE_URL = (
+  process.env.AI_SERVICE_URL ||
+  process.env.NEXT_PUBLIC_AI_SERVICE_URL ||
+  ""
+).trim();
 // Server-only shared secret (never NEXT_PUBLIC_): the AI service rejects requests without it.
 const AI_SERVICE_KEY = (process.env.AI_SERVICE_KEY || "").trim();
 const serviceHeaders = () => ({

@@ -18,17 +18,50 @@ import {
   FISWG_FEATURES,
 } from "@/lib/aiMatcher";
 
-const AI_SERVICE_URL = (process.env.NEXT_PUBLIC_AI_SERVICE_URL || "").trim();
+const AI_SERVICE_URL = (
+  process.env.AI_SERVICE_URL ||
+  process.env.NEXT_PUBLIC_AI_SERVICE_URL ||
+  ""
+).trim();
 // Server-only shared secret (never NEXT_PUBLIC_): the AI service rejects requests without it.
 const AI_SERVICE_KEY = (process.env.AI_SERVICE_KEY || "").trim();
 const serviceHeaders = () => ({
   "Content-Type": "application/json",
   ...(AI_SERVICE_KEY ? { "X-TraceNet-Key": AI_SERVICE_KEY } : {}),
 });
-// DeepFace downloads and embeds both photos on CPU (several seconds), so allow time.
-const MATCH_TIMEOUT_MS = Number(process.env.AI_MATCH_TIMEOUT_MS) || 25000;
+// DeepFace downloads and embeds both photos on CPU (plus cold starts on hosted containers).
+const MATCH_TIMEOUT_MS = Number(process.env.AI_MATCH_TIMEOUT_MS) || 45000;
+const HEALTH_TIMEOUT_MS = 15000;
 
-async function tryFastApiMatch(missingReport, sightingReport) {
+async function wakeAiService() {
+  if (!AI_SERVICE_URL) return { reachable: false, deepfaceAvailable: false, reason: "unconfigured" };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${AI_SERVICE_URL.replace(/\/$/, "")}/health`, {
+      method: "GET",
+      signal: controller.signal,
+      cache: "no-store",
+    });
+    if (!res.ok) return { reachable: false, deepfaceAvailable: false, reason: `http_${res.status}` };
+    const data = await res.json().catch(() => ({}));
+    return {
+      reachable: true,
+      deepfaceAvailable: data?.deepface !== false,
+      reason: data?.deepface === false ? "deepface_not_installed" : "ok",
+    };
+  } catch (err) {
+    return {
+      reachable: false,
+      deepfaceAvailable: false,
+      reason: err?.name === "AbortError" ? "timeout" : "network_error",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function tryFastApiMatch(missingReport, sightingReport, attempt = 1) {
   if (!AI_SERVICE_URL) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), MATCH_TIMEOUT_MS);
@@ -39,10 +72,23 @@ async function tryFastApiMatch(missingReport, sightingReport) {
       body: JSON.stringify({ missingReport, sightingReport }),
       signal: controller.signal,
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      // Retry once if container is waking up (502/503/504)
+      if (attempt < 2 && [502, 503, 504].includes(res.status)) {
+        clearTimeout(timer);
+        await new Promise((r) => setTimeout(r, 1500));
+        return tryFastApiMatch(missingReport, sightingReport, attempt + 1);
+      }
+      return { _error: `http_${res.status}` };
+    }
     return await res.json();
-  } catch {
-    return null;
+  } catch (err) {
+    if (attempt < 2) {
+      clearTimeout(timer);
+      await new Promise((r) => setTimeout(r, 1000));
+      return tryFastApiMatch(missingReport, sightingReport, attempt + 1);
+    }
+    return { _error: err?.name === "AbortError" ? "timeout" : "network_error" };
   } finally {
     clearTimeout(timer);
   }
@@ -80,8 +126,14 @@ export async function POST(request) {
         const targetType = body.targetReport.type === "sighting" ? "sighting" : "missing";
         const eligible = eligibleCandidates(body.targetReport, body.candidateReports);
 
-        let serviceReachable = true;
+        // Pre-warm the DeepFace container so cold starts don't drop the first pair.
+        const health = await wakeAiService();
+        let serviceReachable = health.reachable;
+        let tryService = true;
+        let scoredPairs = 0;
+        let lastError = health.reachable ? null : health.reason;
         const matches = [];
+
         for (const candidate of eligible) {
           const missing = targetType === "missing" ? body.targetReport : candidate;
           const sighting = targetType === "sighting" ? body.targetReport : candidate;
@@ -91,11 +143,20 @@ export async function POST(request) {
           // The AI service supplies the DeepFace facial similarity; the combined 80/20
           // score, name check and review rules are applied in one place (lib/aiMatcher).
           let facialScore = null;
-          if (serviceReachable) {
+          if (tryService) {
             const svc = await tryFastApiMatch(missing, sighting);
-            if (!svc) serviceReachable = false;
-            else if (typeof svc.facialScore === "number" && svc.faceScored !== false) {
-              facialScore = svc.facialScore;
+            if (!svc || svc._error) {
+              lastError = svc?._error || "unreachable";
+              if (svc?._error === "http_401" || svc?._error === "network_error") {
+                serviceReachable = false;
+                tryService = false;
+              }
+            } else {
+              serviceReachable = true;
+              if (typeof svc.facialScore === "number" && svc.faceScored !== false) {
+                facialScore = svc.facialScore;
+                scoredPairs += 1;
+              }
             }
           }
           const result = computeWeightedMatch(missing, sighting, facialScore);
@@ -114,6 +175,12 @@ export async function POST(request) {
           success: true,
           count: matches.length,
           matches,
+          deepface: {
+            configured: true,
+            active: serviceReachable && health.deepfaceAvailable !== false,
+            scoredPairs,
+            error: serviceReachable ? null : lastError,
+          },
         });
       }
 
@@ -126,6 +193,12 @@ export async function POST(request) {
         success: true,
         count: matches.length,
         matches,
+        deepface: {
+          configured: false,
+          active: false,
+          scoredPairs: 0,
+          error: "AI_SERVICE_URL is not configured",
+        },
       });
     }
 
