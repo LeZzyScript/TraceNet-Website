@@ -14,6 +14,7 @@ import {
 import {
   acknowledgeInterAgencyAlert,
   approveReport,
+  confirmPersonFoundFromMatch,
   deleteAnnouncement,
   deleteBarangayStaffAccount,
   deleteReport,
@@ -274,7 +275,11 @@ export default function BarangayWorkspace({ mode = "worker" }) {
   }, [live, isAdminPortal, isBarangayAdmin, assignedBarangay]);
 
   const actor = user
-    ? { uid: user.uid, name: profile?.name || user.displayName || user.email }
+    ? {
+        uid: user.uid,
+        name: profile?.name || user.displayName || user.email,
+        barangay: assignedBarangay,
+      }
     : null;
 
   // Announcements published by this barangay (persisted; citizens of each target barangay see them).
@@ -607,6 +612,42 @@ export default function BarangayWorkspace({ mode = "worker" }) {
         setSelectedReportId(null);
       },
       success: `Report ${r.id} deleted.`,
+    });
+  }
+
+  function handleConfirmPersonFound(item) {
+    const personName = item.missingReport?.name || item.sightingReport?.name || "this person";
+    const foundLoc =
+      item.sightingReport?.location ||
+      (item.sightingReport?.barangay ? `Brgy. ${item.sightingReport.barangay}` : "the reported location");
+    askConfirm({
+      title: `Confirm ${personName} was found?`,
+      body: (
+        <>
+          <p>
+            This confirms the AI match (<strong>{item.match.confidence}%</strong>) and marks{" "}
+            <strong>{personName}</strong> as <strong>Found / Resolved</strong> directly at{" "}
+            <strong>{brgyLabel}</strong> without escalating to CCPO.
+          </p>
+          <p className="text-slate-500">
+            Found location: <strong>{foundLoc}</strong>. Both web and mobile reporters will be
+            notified immediately.
+          </p>
+        </>
+      ),
+      reasonLabel: "Confirmation note (optional — shown to reporter)",
+      defaultReason: "",
+      confirmLabel: "✓ Confirm Person Found",
+      tone: "success",
+      run: (note) =>
+        confirmPersonFoundFromMatch(
+          item.match,
+          item.missingReport,
+          item.sightingReport,
+          actor,
+          note
+        ),
+      success: `${personName} confirmed found & resolved locally. Web & mobile reporters notified (not escalated to CCPO).`,
     });
   }
 
@@ -1579,16 +1620,28 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                                           </div>
                                         </div>
                                       </div>
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setSelectedAlertId(item.match.id);
-                                          setActiveView("alerts");
-                                        }}
-                                        className="text-xs font-bold text-[#1967D2] bg-blue-50 hover:bg-[#1967D2] hover:text-white border border-blue-200/80 px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
-                                      >
-                                        Review in Alerts →
-                                      </button>
+                                      <div className="flex items-center gap-2 shrink-0">
+                                        {item.missingReport?.status !== "resolved" && (
+                                          <button
+                                            type="button"
+                                            disabled={busy}
+                                            onClick={() => handleConfirmPersonFound(item)}
+                                            className="text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
+                                          >
+                                            ✓ Confirm Found
+                                          </button>
+                                        )}
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setSelectedAlertId(item.match.id);
+                                            setActiveView("alerts");
+                                          }}
+                                          className="text-xs font-bold text-[#1967D2] bg-blue-50 hover:bg-[#1967D2] hover:text-white border border-blue-200/80 px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
+                                        >
+                                          Review in Alerts →
+                                        </button>
+                                      </div>
                                     </div>
                                   </div>
                                 );
@@ -1863,48 +1916,68 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                       {(() => {
                         const m = selectedAlertItem.match;
                         const confirmed = m.status === "confirmed";
+                        const resolved = selectedAlertItem.missingReport?.status === "resolved";
                         const escalated = m.escalatedToCcpo;
                         const stationShort = formatStation(m.escalatedToStation).short || "CCPO";
                         return (
                           <>
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                               <button
                                 type="button"
-                                disabled={busy || confirmed}
+                                disabled={busy || resolved}
+                                onClick={() => handleConfirmPersonFound(selectedAlertItem)}
+                                title={
+                                  resolved
+                                    ? "Person already confirmed found and case resolved"
+                                    : "Confirm person was found and notify web & mobile without escalating to CCPO"
+                                }
+                                className={`bg-emerald-600 hover:bg-emerald-700 text-white border border-transparent font-bold text-xs py-3 px-4 rounded-xl shadow-xs transition-colors cursor-pointer ${GREYED}`}
+                              >
+                                {resolved
+                                  ? "✓ Person Confirmed Found"
+                                  : "✓ Confirm Person Found (Notify Mobile)"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy || confirmed || resolved}
                                 onClick={() => handleConfirmMatch(selectedAlertItem)}
                                 title={confirmed ? "Already confirmed" : undefined}
-                                className={`bg-emerald-600 hover:bg-emerald-700 text-white border border-transparent font-bold text-xs py-3 rounded-xl shadow-xs transition-colors cursor-pointer ${GREYED}`}
+                                className={`bg-teal-600 hover:bg-teal-700 text-white border border-transparent font-bold text-xs py-3 px-4 rounded-xl shadow-xs transition-colors cursor-pointer ${GREYED}`}
                               >
-                                {confirmed ? "✓ Match Confirmed" : "✓ Confirm Match & Notify"}
+                                {confirmed ? "✓ Match Confirmed" : "✓ Confirm Match Only"}
                               </button>
                               <Link
                                 href={`/match-alert?id=${m.id}`}
-                                className="bg-blue-50 hover:bg-blue-100 text-[#1967D2] border border-blue-200 font-bold text-xs py-3 rounded-xl text-center transition-colors"
+                                className="bg-blue-50 hover:bg-blue-100 text-[#1967D2] border border-blue-200 font-bold text-xs py-3 px-4 rounded-xl text-center transition-colors"
                               >
                                 🔍 Open Full Comparison
                               </Link>
                               <button
                                 type="button"
-                                disabled={busy || confirmed || escalated}
+                                disabled={busy || confirmed || resolved || escalated}
                                 onClick={() => handleEscalateMatch(selectedAlertItem)}
                                 title={
-                                  confirmed
+                                  resolved
+                                    ? "Case already resolved at barangay level"
+                                    : confirmed
                                     ? "Already confirmed"
                                     : escalated
                                     ? "Already sent to CCPO"
                                     : "Not sure? Let CCPO verify the faces feature-by-feature (FISWG)"
                                 }
-                                className={`bg-[#0B2240] hover:bg-[#16355D] text-white border border-transparent font-bold text-xs py-3 rounded-xl transition-colors cursor-pointer ${GREYED}`}
+                                className={`bg-[#0B2240] hover:bg-[#16355D] text-white border border-transparent font-bold text-xs py-3 px-4 rounded-xl transition-colors cursor-pointer ${GREYED}`}
                               >
                                 {escalated ? `✓ With ${stationShort}` : "Send to CCPO for Review →"}
                               </button>
                             </div>
                             <p className="text-[11px] text-slate-400 -mt-2">
-                              {confirmed
-                                ? "Confirmed — the reporter and CCPO can see this match."
+                              {resolved
+                                ? "Person confirmed found by Barangay — both web & mobile reporters have been notified (resolved locally without CCPO escalation)."
+                                : confirmed
+                                ? "Match confirmed — press Confirm Person Found once the person is physically verified found to close the case and notify mobile."
                                 : escalated
                                 ? `Sent to ${stationShort} for FISWG side-by-side verification. CCPO will confirm or reject it.`
-                                : "Sure it's the same person? Confirm it. Not sure? Send it to CCPO — their officers verify the faces feature-by-feature (FISWG) and decide."}
+                                : "Use Confirm Person Found to resolve the case locally and notify web & mobile without escalating to CCPO. If unsure, send to CCPO for FISWG review."}
                             </p>
                           </>
                         );
