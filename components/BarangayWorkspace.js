@@ -1677,9 +1677,23 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                                         {item.missingReport?.status !== "resolved" && (
                                           <button
                                             type="button"
-                                            disabled={busy}
+                                            disabled={
+                                              busy ||
+                                              !(
+                                                item.match.faceVerified === true &&
+                                                Number(item.match.facialScore || 0) > 0
+                                              )
+                                            }
+                                            title={
+                                              !(
+                                                item.match.faceVerified === true &&
+                                                Number(item.match.facialScore || 0) > 0
+                                              )
+                                                ? "Cannot confirm while DeepFace facial score is 0% — run DeepFace first"
+                                                : "Confirm person was found and notify web & mobile"
+                                            }
                                             onClick={() => handleConfirmPersonFound(item)}
-                                            className="text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 px-3 py-1.5 rounded-lg transition-colors cursor-pointer"
+                                            className={`text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${GREYED}`}
                                           >
                                             ✓ Confirm Found
                                           </button>
@@ -1987,17 +2001,20 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                         const confirmed = m.status === "confirmed";
                         const resolved = selectedAlertItem.missingReport?.status === "resolved";
                         const escalated = m.escalatedToCcpo;
+                        const hasDeepFace = m.faceVerified === true && Number(m.facialScore || 0) > 0;
                         const stationShort = formatStation(m.escalatedToStation).short || "CCPO";
                         return (
                           <>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                               <button
                                 type="button"
-                                disabled={busy || resolved}
+                                disabled={busy || resolved || !hasDeepFace}
                                 onClick={() => handleConfirmPersonFound(selectedAlertItem)}
                                 title={
                                   resolved
                                     ? "Person already confirmed found and case resolved"
+                                    : !hasDeepFace
+                                    ? "Cannot confirm while DeepFace facial score is 0% — click Re-run AI (DeepFace) first"
                                     : "Confirm person was found and notify web & mobile without escalating to CCPO"
                                 }
                                 className={`bg-emerald-600 hover:bg-emerald-700 text-white border border-transparent font-bold text-xs py-3 px-4 rounded-xl shadow-xs transition-colors cursor-pointer ${GREYED}`}
@@ -2008,9 +2025,15 @@ export default function BarangayWorkspace({ mode = "worker" }) {
                               </button>
                               <button
                                 type="button"
-                                disabled={busy || confirmed || resolved}
+                                disabled={busy || confirmed || resolved || !hasDeepFace}
                                 onClick={() => handleConfirmMatch(selectedAlertItem)}
-                                title={confirmed ? "Already confirmed" : undefined}
+                                title={
+                                  confirmed
+                                    ? "Already confirmed"
+                                    : !hasDeepFace
+                                    ? "Cannot confirm while DeepFace facial score is 0% — click Re-run AI (DeepFace) first"
+                                    : undefined
+                                }
                                 className={`bg-teal-600 hover:bg-teal-700 text-white border border-transparent font-bold text-xs py-3 px-4 rounded-xl shadow-xs transition-colors cursor-pointer ${GREYED}`}
                               >
                                 {confirmed ? "✓ Match Confirmed" : "✓ Confirm Match Only"}

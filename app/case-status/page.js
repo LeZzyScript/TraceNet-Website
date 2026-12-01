@@ -72,10 +72,17 @@ function buildLiveStages(report, match) {
       title: "AI matching in progress",
       meta: match
         ? `${match.confidence}% AI candidate match found (${match.status})`
+        : report.aiScan?.scannedAt
+        ? "AI scan completed against active Cebu City reports"
         : rank >= 2
         ? "Scanning against active Cebu City reports"
         : "Starts once barangay verification completes",
-      state: rank >= 4 ? "done" : rank === 2 ? "active" : "pending",
+      state:
+        rank >= 4 || Boolean(report.aiScan?.scannedAt) || Boolean(match)
+          ? "done"
+          : rank === 2
+          ? "active"
+          : "pending",
     },
     {
       title: "Forwarded to CCPO",

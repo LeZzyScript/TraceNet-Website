@@ -445,12 +445,31 @@ function CCPOAlertsInner() {
                     />
                   </div>
 
+                  {!(
+                    activeItem.match.faceVerified === true &&
+                    Number(activeItem.match.facialScore || 0) > 0
+                  ) &&
+                    activeItem.match.status !== "confirmed" && (
+                      <div className="rounded-xl bg-amber-50 border border-amber-300 px-3.5 py-2.5 text-xs font-semibold text-amber-900">
+                        ⚠ DeepFace facial score is 0% — confirmation is locked until DeepFace scores
+                        both photos.
+                      </div>
+                    )}
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <button
                       type="button"
-                      disabled={busy || !live || activeItem.match.status === "confirmed"}
+                      disabled={
+                        busy ||
+                        !live ||
+                        activeItem.match.status === "confirmed" ||
+                        !(
+                          activeItem.match.faceVerified === true &&
+                          Number(activeItem.match.facialScore || 0) > 0
+                        )
+                      }
                       onClick={handleConfirm}
-                      className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs py-3 rounded-xl shadow-xs cursor-pointer"
+                      className="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs py-3 rounded-xl shadow-xs cursor-pointer disabled:cursor-not-allowed"
                     >
                       {activeItem.match.status === "confirmed"
                         ? "✓ Match Confirmed"

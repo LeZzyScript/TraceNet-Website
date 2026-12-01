@@ -552,6 +552,14 @@ function MatchAlertInner() {
                 </div>
               )}
 
+              {!(liveBundle.match.faceVerified === true && Number(facialScore || 0) > 0) &&
+                liveBundle.match.status !== "confirmed" && (
+                  <div className="mb-4 rounded-lg bg-amber-50 border border-amber-300 px-3.5 py-2.5 text-xs font-semibold text-amber-900">
+                    ⚠ DeepFace facial score is 0% (AI facial verification not completed yet). Match
+                    confirmation is locked until DeepFace scores both photos.
+                  </div>
+                )}
+
               <div className="mb-5">
                 <label className="block text-xs font-bold text-navy-900 mb-1">
                   Verification Remarks (Optional)
@@ -571,7 +579,11 @@ function MatchAlertInner() {
                   onClick={handleConfirmMatch}
                   variant="primary"
                   className="flex-1 text-sm py-3"
-                  disabled={submitting || liveBundle.match.status === "confirmed"}
+                  disabled={
+                    submitting ||
+                    liveBundle.match.status === "confirmed" ||
+                    !(liveBundle.match.faceVerified === true && Number(facialScore || 0) > 0)
+                  }
                 >
                   {submitting
                     ? "Saving Verification..."
