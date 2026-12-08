@@ -1,0 +1,82 @@
+name: TraceNet Face Worker (DeepFace)
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Recompute faceData for every report with photos"
+        required: false
+        default: false
+        type: boolean
+      dry_run:
+        description: "List reports that would be processed without writing to Firestore"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: tracenet-face-worker
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  embed-faces:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: "ai-service/requirements*.txt"
+
+      - name: Cache DeepFace weights
+        uses: actions/cache@v4
+        with:
+          path: ~/.deepface/weights
+          key: deepface-weights-facenet512-v2
+
+      - name: Install OpenCV system libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libgl1 libglib2.0-0
+
+      - name: Install Python worker dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r ai-service/requirements-worker.txt
+
+      - name: Write Firebase service-account key
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]; then
+            echo "ERROR: FIREBASE_SERVICE_ACCOUNT_JSON secret is not set in GitHub Repository Secrets."
+            exit 1
+          fi
+          printf '%s' "$FIREBASE_SERVICE_ACCOUNT_JSON" > "$RUNNER_TEMP/firebase-key.json"
+          chmod 600 "$RUNNER_TEMP/firebase-key.json"
+
+      - name: Run DeepFace worker
+        working-directory: ai-service
+        run: |
+          ARGS="--key $RUNNER_TEMP/firebase-key.json"
+          if [ "${{ inputs.force }}" = "true" ]; then
+            ARGS="$ARGS --force"
+          fi
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            ARGS="$ARGS --dry-run"
+          fi
+          python -X utf8 face_worker.py $ARGS
+
+      - name: Clean up key file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/firebase-key.json"
